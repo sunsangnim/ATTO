@@ -97,7 +97,8 @@ export function App() {
           <Btn icon={Layers} label="그룹 만들기" hint="프로젝트를 끌어다 넣어요" onClick={() => attempt(async () => setNaming((await window.api.addGroup()).id))} />
           <Btn icon={FolderPlus} label="프로젝트 추가" onClick={() => attempt(async () => { const p = await window.api.addProject(); if (p) goHome(p.id); })} />
         </div>
-        <Nav state={state} naming={naming} setNaming={setNaming} attempt={attempt} onNew={goHome}
+        <Nav state={state} naming={naming} setNaming={setNaming} attempt={attempt} onNew={goHome} home={room ? undefined : home}
+          onOpen={(id) => { const last = state.rooms.find((r) => r.projectId === id); if (last) void open(last.id); else goHome(id); }}
           alive={(r) => <Dot key={r.id} running={!!busy[r.id]?.running} waiting={requests.some((q) => q.roomId === r.id)} />}
           onRemoved={(id) => { if (room?.projectId === id || (!room && home === id)) goHome(null); else if (home === id) setHome(null); }}
           renderRoom={(r) => <RoomItem key={r.id} room={r} active={r.id === room?.id} running={!!busy[r.id]?.running} waiting={requests.some((q) => q.roomId === r.id)} onOpen={() => open(r.id)} onDelete={() => remove(r.id)} />} />
