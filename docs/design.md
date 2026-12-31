@@ -1,4 +1,7 @@
-# AI 회의 앱 설계
+# ATTO 설계
+
+ATTO는 AI Talk Together On의 줄임말이고 "엣또"라고 읽는다. 옛 이름은 "AI 회의"(ai-meeting)다.
+데이터 폴더(`%APPDATA%\ai-meeting`), 앱 ID, 작업 브랜치 앞부분(`ai-meeting/`), 환경 변수(`AI_MEETING_*`)는 쓰던 데이터와 이어지도록 옛 이름을 그대로 둔다.
 
 2026-12-31 인터뷰로 정한 내용. 혼자 쓰는 윈도우용 로컬 앱(Electron + React + TypeScript).
 클로드, 코덱스, 제미나이가 단톡방에서 회의하고, 승인받은 작업을 나눠서 실행한다.

@@ -109,7 +109,10 @@ export function App() {
         {error && <div className="error" role="alert">{error}<Btn icon={X} size={15} label="오류 닫기" onClick={() => setError('')} /></div>}
         {!room ? (
           <div className="home">
-            <h1>{hello}</h1>
+            <div className="hello">
+              <p className="brand"><b>ATTO</b><span>엣또</span><i lang="en">AI Talk Together On</i></p>
+              <h1>{hello}</h1>
+            </div>
             <Composer key="home" focusOn={home} running={false} picker={picker} onSend={start} onError={setError}
               project={<FolderPicker state={state} value={home} onChange={setHome} />} />
             <div className="recent">

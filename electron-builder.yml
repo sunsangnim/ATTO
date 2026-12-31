@@ -1,5 +1,5 @@
 appId: kr.sunsangnim.ai-meeting
-productName: AI 회의
+productName: ATTO
 directories:
   output: dist
   buildResources: build
@@ -14,13 +14,13 @@ npmRebuild: false
 win:
   target: nsis
   icon: build/icon.ico
-  executableName: ai-meeting
+  executableName: atto
 nsis:
   oneClick: true
   perMachine: false
   createDesktopShortcut: always
   createStartMenuShortcut: true
-  shortcutName: AI 회의
-  artifactName: ai-meeting-setup-${version}.${ext}
+  shortcutName: ATTO
+  artifactName: atto-setup-${version}.${ext}
   deleteAppDataOnUninstall: false
 publish: null

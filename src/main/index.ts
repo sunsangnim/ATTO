@@ -326,7 +326,7 @@ function createWindow() {
   const area = testArea();
   win = new BrowserWindow({
     ...(area ? { x: area.x + 40, y: area.y + 40 } : {}),
-    width: 1280, height: 820, minWidth: 900, minHeight: 600, title: 'AI 회의', backgroundColor: nativeTheme.shouldUseDarkColors ? '#15171c' : '#f4f5f7', autoHideMenuBar: true,
+    width: 1280, height: 820, minWidth: 900, minHeight: 600, title: 'ATTO', backgroundColor: nativeTheme.shouldUseDarkColors ? '#15171c' : '#f4f5f7', autoHideMenuBar: true,
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true },
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
