@@ -4,7 +4,7 @@ import { _electron } from 'playwright-core';
 const [, , data, out] = process.argv;
 const env = { ...process.env, AI_MEETING_DATA: data, AI_MEETING_DISPLAY: 'MSI' };
 delete env.ELECTRON_RUN_AS_NODE;
-const app = await _electron.launch({ args: ['.'], env });
+const app = await _electron.launch({ ...(process.env.APP_EXE ? { executablePath: process.env.APP_EXE, args: [] } : { args: ['.'] }), env });
 const page = await app.firstWindow();
 page.on('pageerror', (e) => console.log('pageerror:', e.message));
 const shot = (n) => page.screenshot({ path: join(out, n) });

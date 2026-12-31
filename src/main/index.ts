@@ -15,7 +15,8 @@ import { AGENTS, AGENT_NAME, type AgentId, type AgentInfo, type AgentSetting, ty
 import { tree, Worker } from '../core/work';
 import { Terminals } from './terminals';
 
-if (process.env.AI_MEETING_DATA) app.setPath('userData', process.env.AI_MEETING_DATA);
+// 설치판과 npm start가 같은 데이터를 쓰게 폴더를 고정한다
+app.setPath('userData', process.env.AI_MEETING_DATA || join(app.getPath('appData'), 'ai-meeting'));
 protocol.registerSchemesAsPrivileged([{ scheme: 'media', privileges: { standard: true, secure: true } }]);
 
 let win: BrowserWindow | null = null;
@@ -295,7 +296,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { win?.show(); win?.focus(); });
   void app.whenReady().then(() => {
-    app.setAppUserModelId('ai-meeting');
+    app.setAppUserModelId('kr.sunsangnim.ai-meeting');
     store = new Store(app.getPath('userData') + sep + 'data');
     // 화면에는 첨부와 프사 폴더의 파일만 보여준다
     protocol.handle('media', (req) => {

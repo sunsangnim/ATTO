@@ -14,7 +14,7 @@ writeFileSync(join(store, 'rooms', rid + '.json'), JSON.stringify({ id: rid, tit
 const env = { ...process.env, AI_MEETING_DATA: join(root, 'user'), AI_MEETING_DISPLAY: 'MSI' };
 delete env.CODEX_HOME; delete env.ELECTRON_RUN_AS_NODE;
 const t0 = Date.now(), log = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1) + 's', ...a);
-const app = await _electron.launch({ args: ['.'], env });
+const app = await _electron.launch({ ...(process.env.APP_EXE ? { executablePath: process.env.APP_EXE, args: [] } : { args: ['.'] }), env });
 const page = await app.firstWindow();
 page.on('pageerror', (e) => log('pageerror:', e.message));
 page.on('console', (m) => m.type() === 'error' && log('console:', m.text()));

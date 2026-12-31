@@ -4,7 +4,7 @@ import { join } from 'node:path';
 const data = process.argv[2];
 const env = { ...process.env, AI_MEETING_DATA: data, AI_MEETING_DISPLAY: 'MSI' };
 delete env.ELECTRON_RUN_AS_NODE;
-const app = await _electron.launch({ args: ['.'], env });
+const app = await _electron.launch({ ...(process.env.APP_EXE ? { executablePath: process.env.APP_EXE, args: [] } : { args: ['.'] }), env });
 const page = await app.firstWindow();
 try {
   await page.locator('.room-open').first().click({ timeout: 10_000 });
