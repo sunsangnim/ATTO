@@ -36,7 +36,7 @@ const api = {
   answer: (id: string, a: Answer): Promise<void> => ipcRenderer.invoke('answer', id, a),
   agents: (again = false): Promise<AgentInfo[]> => ipcRenderer.invoke('agents', again),
   setAgent: (agent: AgentId, s: AgentSetting): Promise<void> => ipcRenderer.invoke('agent:set', agent, s),
-  setPrefs: (p: Partial<Pick<AppState, 'chatWith' | 'theme' | 'panel' | 'suggest'>>): Promise<void> => ipcRenderer.invoke('prefs', p),
+  setPrefs: (p: Partial<Pick<AppState, 'chatWith' | 'theme' | 'panel' | 'nav' | 'suggest'>>): Promise<void> => ipcRenderer.invoke('prefs', p),
   apiModels: (url: string, key: string): Promise<string[]> => ipcRenderer.invoke('custom:models', url, key),
   addAgent: (a: { name: string; url: string; key: string; model: string }): Promise<void> => ipcRenderer.invoke('custom:add', a),
   removeAgent: (id: AgentId): Promise<void> => ipcRenderer.invoke('custom:remove', id),

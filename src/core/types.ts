@@ -95,6 +95,8 @@ export interface AppState {
   top: string[];
   /** 오른쪽 칸(대화 목록, 분담표, Git)을 펼쳤는지 */
   panel: boolean;
+  /** 왼쪽 칸(프로젝트)을 펼쳤는지 */
+  nav: boolean;
   rooms: RoomSummary[];
   avatars: Partial<Record<AgentId | 'user', string>>;
   agents: Record<AgentId, AgentSetting>;

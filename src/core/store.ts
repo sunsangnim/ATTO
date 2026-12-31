@@ -23,6 +23,7 @@ export class Store {
   private groups: Group[] = [];
   private top: string[] = [];
   panel = true;
+  nav = true;
   private avatars: AppState['avatars'] = {};
   agents: Record<AgentId, AgentSetting>;
   custom: SavedAgent[];
@@ -40,6 +41,7 @@ export class Store {
     this.top = settings?.top ?? [];
     this.sortTop();
     this.panel = settings?.panel ?? true;
+    this.nav = settings?.nav ?? true;
     this.avatars = settings?.avatars ?? {};
     this.servers = settings?.servers ?? [];
     this.chatWith = settings?.chatWith ?? 'claude';
@@ -78,13 +80,13 @@ export class Store {
 
   saveSettings() {
     this.sortTop();
-    this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, top: this.top, panel: this.panel, avatars: this.avatars, agents: this.agents, custom: this.custom, servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest });
+    this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, top: this.top, panel: this.panel, nav: this.nav, avatars: this.avatars, agents: this.agents, custom: this.custom, servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest });
   }
 
   state(): AppState {
     const projects = this.projects.filter((p) => !p.hidden);
     const rooms = [...this.rooms.values()].filter((r) => !this.project(r.projectId)?.hidden).map(({ messages: _m, tasks: _t, chrome: _c, summary: _s, ...r }) => r).sort((a, b) => b.updatedAt - a.updatedAt);
-    return { projects, groups: this.groups, top: this.top.filter((id) => !this.project(id)?.hidden), panel: this.panel, rooms, avatars: this.avatars, agents: this.agents, custom: this.custom.map(({ key: _k, ...c }) => c), servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest };
+    return { projects, groups: this.groups, top: this.top.filter((id) => !this.project(id)?.hidden), panel: this.panel, nav: this.nav, rooms, avatars: this.avatars, agents: this.agents, custom: this.custom.map(({ key: _k, ...c }) => c), servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest };
   }
 
   /** 뺐던 이름을 다시 추가하면 지난 대화와 이어진다 */

@@ -1,4 +1,4 @@
-import { ArrowUp, Check, CheckCheck, CircleHelp, FileText, Folder, FolderPlus, FoldVertical, Gavel, Globe, Layers, Lightbulb, MessageCircle, Moon, Plus, RefreshCw, Server, Settings as Gear, Square, SquarePen, SquareTerminal, Sun, Swords, UserCog, Users, X, type LucideIcon } from 'lucide-react';
+import { ArrowUp, Check, CheckCheck, CircleHelp, FileText, Folder, FolderPlus, FoldVertical, Gavel, Globe, Layers, Lightbulb, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Server, Settings as Gear, Square, SquarePen, SquareTerminal, Sun, Swords, UserCog, Users, X, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Markdown from 'react-markdown';
 import remarkCjkFriendly from 'remark-cjk-friendly';
@@ -11,7 +11,7 @@ import { greeting } from './greeting';
 import icon from '../../build/icon.png';
 import { FolderPicker } from './FolderPicker';
 import { Mic } from './Mic';
-import { Badge, Nav } from './Nav';
+import { Badge, Nav, Rail } from './Nav';
 import { Dot, Sessions } from './Sessions';
 import { Picker } from './Picker';
 import { AppSkeleton, LimitBars, LimitRows } from './Skeleton';
@@ -97,20 +97,22 @@ export function App() {
   const here = room ? room.projectId : home;
   const status = (id: string) => ({ running: !!busy[id]?.running, waiting: requests.some((q) => q.roomId === id) });
   const now = (room && busy[room.id]) || IDLE;
+  const openProject = (id: string | null) => { const last = state.rooms.find((r) => r.projectId === id); if (last) void open(last.id); else goHome(id); };
   return (
     <div className="app">
-      <aside className="side">
+      <aside className={state.nav ? 'side' : 'side shut'} aria-label="프로젝트와 설정">
         <div className="side-top">
+          <Btn icon={state.nav ? PanelLeftClose : PanelLeftOpen} aria-expanded={state.nav} label={state.nav ? '왼쪽 칸 접기' : '왼쪽 칸 펼치기'} onClick={() => attempt(() => window.api.setPrefs({ nav: !state.nav }))} />
           <Btn icon={SquarePen} label="새 대화" onClick={() => goHome(here)} />
-          <span className="grow" />
+          {state.nav && <><span className="grow" />
           <Btn icon={Layers} label="그룹 만들기" hint="프로젝트를 끌어다 넣어요" onClick={() => attempt(async () => setNaming((await window.api.addGroup()).id))} />
-          <Btn icon={FolderPlus} label="프로젝트 추가" onClick={() => attempt(async () => { const p = await window.api.addProject(); if (p) goHome(p.id); })} />
+          <Btn icon={FolderPlus} label="프로젝트 추가" onClick={() => attempt(async () => { const p = await window.api.addProject(); if (p) goHome(p.id); })} /></>}
         </div>
-        <Nav state={state} naming={naming} setNaming={setNaming} attempt={attempt} onNew={goHome} home={here}
-          onOpen={(id) => { const last = state.rooms.find((r) => r.projectId === id); if (last) void open(last.id); else goHome(id); }}
+        {!state.nav ? <Rail state={state} home={here} status={status} onOpen={openProject} /> : <Nav state={state} naming={naming} setNaming={setNaming} attempt={attempt} onNew={goHome} home={here}
+          onOpen={openProject}
           alive={(r) => <Dot key={r.id} {...status(r.id)} />}
           onRemoved={(id) => { if (room?.projectId === id || (!room && home === id)) goHome(null); else if (home === id) setHome(null); }}
-        />
+        />}
         <Limits agents={agents} expected={AGENTS.filter((a) => state.agents[a]?.enabled).length} checking={checking} avatars={state.avatars} updates={updates.filter((u) => u.available && state.agents[u.agent]?.enabled).length} onSettings={() => setSettings(true)} onError={setError} />
       </aside>
 
@@ -352,7 +354,7 @@ function Limits({ agents, expected, checking, avatars, updates, onSettings, onEr
     <div className="limits">
       {!agents.length && (checking ? <LimitRows count={expected} /> : <small><Mark icon={UserCog} label="연결된 AI가 없어요. 설정에서 연결해 주세요" /></small>)}
       {agents.map((a) => (
-        <div key={a} className="limit" title={AGENT_NAME[a]}>
+        <div key={a} className="limit" title={[AGENT_NAME[a], ...(limits[a]?.windows ?? []).map((w) => `${w.label} ${w.remaining}% 남음`)].join('\n')}>
           <Avatar who={a} src={avatars[a]} size={30} />
           <div className="grow">
             <strong className="sr">{AGENT_NAME[a]}</strong>

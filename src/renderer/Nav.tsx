@@ -2,6 +2,7 @@ import { Check, ChevronDown, ChevronRight, Ellipsis, FolderMinus, Layers, Messag
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { AppState, Group, Project, RoomSummary } from '../core/types';
 import { Btn } from './Btn';
+import { Dot } from './Sessions';
 
 type Attempt = (fn: () => Promise<unknown>) => Promise<boolean>;
 const DRAG = 'application/x-ai-meeting-project';
@@ -13,6 +14,20 @@ const below = (e: DragEvent) => { const r = e.currentTarget.getBoundingClientRec
 
 /** 프로젝트 머리글자. 이름이 없으면 폴더 없는 대화다 */
 export const Badge = ({ name }: { name?: string }) => <span className="badge">{name ? <span className="initial" style={{ '--hue': hue(name) } as CSSProperties} aria-hidden>{[...name][0]?.toUpperCase()}</span> : <MessagesSquare size={15} aria-hidden />}</span>;
+
+/** 접은 왼쪽 칸. 프로젝트 머리글자만 펼친 목록과 같은 순서로 보여준다 */
+export function Rail({ state, home, status, onOpen }: { state: AppState; home: string | null; status: (roomId: string) => { running: boolean; waiting: boolean }; onOpen: (projectId: string | null) => void }) {
+  const projects = state.top.flatMap((id) => state.projects.filter((p) => p.id === id || p.groupId === id));
+  return (
+    <nav className="mini" aria-label="프로젝트">
+      {[...projects, null].map((p) => {
+        const all = state.rooms.filter((r) => r.projectId === (p?.id ?? null)).map((r) => status(r.id));
+        const name = p?.name ?? '폴더 없는 대화';
+        return <button key={p?.id ?? 'none'} type="button" title={name} aria-label={name} aria-current={home === (p?.id ?? null) ? 'page' : undefined} onClick={() => onOpen(p?.id ?? null)}><Badge name={p?.name} /><Dot running={all.some((s) => s.running)} waiting={all.some((s) => s.waiting)} /></button>;
+      })}
+    </nav>
+  );
+}
 
 /** 그룹과 프로젝트 목록. 대화는 오른쪽 칸에 나온다 */
 export function Nav({ state, naming, setNaming, alive, home, onOpen, onNew, onRemoved, attempt }: {

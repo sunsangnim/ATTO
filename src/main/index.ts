@@ -305,9 +305,10 @@ function handlers() {
     infos = infos.then((r) => (known = r.filter((i) => i.agent !== id)));
     emitState();
   });
-  on('prefs', (p: Partial<Pick<AppState, 'chatWith' | 'theme' | 'panel' | 'suggest'>>) => {
+  on('prefs', (p: Partial<Pick<AppState, 'chatWith' | 'theme' | 'panel' | 'nav' | 'suggest'>>) => {
     if (p.suggest !== undefined) store.suggest = !!p.suggest;
     if (p.panel !== undefined) store.panel = !!p.panel;
+    if (p.nav !== undefined) store.nav = !!p.nav;
     if (p.chatWith && (p.chatWith === 'all' || AGENTS.includes(p.chatWith))) store.chatWith = p.chatWith;
     if (p.theme && ['system', 'light', 'dark'].includes(p.theme)) nativeTheme.themeSource = store.theme = p.theme;
     store.saveSettings();

@@ -99,8 +99,14 @@ nav header .badge, .crumb .badge { display:grid; place-items:center; flex:none; 
 @media (max-width:1120px) { .side { width:210px; } .tasks { width:236px; } }
 /* 입력창이 좁으면 글 쓰는 줄과 보내기를 위에, 나머지 버튼을 아래에 두고, 목록은 입력창 폭에 맞춘다 */
 .composer { container-type:inline-size; }
-@container (max-width:520px) { .pill { flex-wrap:wrap; position:relative; } .write { order:-1; flex:1 0 calc(100% - 48px); padding-left:6px; } .pill .send { order:-1; } .modes { margin-left:auto; } .picker { position:static; } .picker .pop, .folder-picker .pop { left:0; right:0; width:auto; } .pick .name { max-width:80px; } .home .pick .name { display:none; } }
+@container (max-width:600px) { .pill { flex-wrap:wrap; position:relative; } .write { order:-1; flex:1 0 calc(100% - 48px); padding-left:6px; } .pill .send { order:-1; } .modes { margin-left:auto; } .picker { position:static; } .picker .pop, .folder-picker .pop { left:0; right:0; width:auto; } .pick .name { max-width:80px; } }
+@container (max-width:540px) { .home .pick .name { display:none; } }
+@container (min-width:600.1px) and (max-width:740px) { .home .pick .name { max-width:90px; } .home .folder-picker .name { max-width:70px; } }
 /* 첫 화면의 목록이 창 아래로 잘리지 않게 한다. 낮은 창에서는 위로 연다 */
 .home .cols, .home .folder-picker .models { height:auto; max-height:22vh; } .home .cols { height:22vh; }
 @media (max-height:760px) { .home .pop { top:auto; bottom:calc(100% + 12px); } }
 .rail { scrollbar-width:none; overflow-x:hidden; }
+/* 접은 왼쪽 칸 */
+.side.shut { width:53px; } .shut .side-top { flex-direction:column; gap:4px; padding:10px 0 6px; } .mini { display:flex; flex-direction:column; align-items:center; gap:4px; }
+.mini { overflow-x:hidden; scrollbar-width:none; padding:0; } .mini button { position:relative; flex:none; display:grid; place-items:center; width:36px; height:36px; padding:0; border:0; } .mini [aria-current] { background:var(--mine); } .mini .initial { width:22px; height:22px; font-size:12.5px; } .mini .dot { position:absolute; right:3px; top:3px; margin:0; }
+.shut .limits { padding:10px 0; display:grid; justify-items:center; } .shut .limit { margin-bottom:8px; } .shut .limit > :not(.avatar) { display:none; } .shut .foot { flex-direction:column; }
