@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -96,6 +97,20 @@ it('iframe이 뜨자마자 옮겨 가도 요청이 나가지 않는다', async (
   for (let i = 0; i < 3; i++) expect(await s.open(`${good}/fast`).catch((e) => String(e))).not.toMatch(/SECRET|LEAK/);
   expect(hits).toEqual([]);
   await s.close();
+});
+it('크롬 샌드박스를 켜고, 띄울 때마다 새 프로필로 시작한다', async () => {
+  const old = join(dir, 'p', 'old-cookie');
+  const a = session();
+  await a.open(good);
+  const lines = execFileSync('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | ForEach-Object CommandLine"], { encoding: 'utf8' }).split('\n').filter((l) => l.includes(join(dir, 'p')));
+  await a.close();
+  expect(lines.length).toBeGreaterThan(0);
+  expect(lines.filter((l) => l.includes('--no-sandbox'))).toEqual([]);
+  writeFileSync(old, 'x');
+  const b = session();
+  await b.open(good);
+  expect(existsSync(old)).toBe(false);
+  await b.close();
 });
 it('동시에 불러도 보호 장치가 달린 탭 하나만 쓴다', async () => {
   hits.length = 0;

@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { chromium, type BrowserContext, type Frame, type Page } from 'playwright-core';
 
 /** 사이트에 들어가도 되는지 사용자에게 묻는다 */
@@ -28,11 +28,13 @@ export class Browser {
 
   private async launch(): Promise<BrowserContext> {
     await this.closing;
+    // 앞서 연 사이트의 쿠키와 저장 내용을 다음 사이트가 볼 수 없게 매번 새 프로필로 시작한다
+    rmSync(this.o.profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     mkdirSync(this.o.profile, { recursive: true });
     const c = await chromium.launchPersistentContext(this.o.profile, {
-      channel: 'chrome', headless: !!this.o.headless, viewport: null, acceptDownloads: false, 
+      channel: 'chrome', chromiumSandbox: true, headless: !!this.o.headless, viewport: null, acceptDownloads: false, 
       // iframe이 다른 프로세스로 나뉘면 뜨자마자 하는 이동을 놓칠 수 있어서 한 프로세스에서 돌린다.
-      // 로그인 정보가 없는 앱 전용 프로필이라 프로세스 분리보다 승인 검사를 빠짐없이 하는 쪽을 택한다
+      // 매번 비우는 앱 전용 프로필에 크롬 샌드박스도 켜 두므로 프로세스 분리보다 승인 검사를 빠짐없이 하는 쪽을 택한다
       args: ['--disable-site-isolation-trials', ...(this.o.args?.() ?? [])],
     }).catch((e) => { this.context = undefined; throw new Error(`크롬을 열지 못했어요: ${(e as Error).message.split('\n')[0]}`); });
     c.on('close', () => { this.context = undefined; });
