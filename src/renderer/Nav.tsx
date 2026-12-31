@@ -20,7 +20,7 @@ export function Nav({ state, naming, setNaming, alive, renderRoom, onNew, onRemo
   const root = useRef<HTMLElement>(null);
   // 자리를 옮기면 포커스가 풀려서 다시 잡아 준다
   const refocus = useRef<string | null>(null);
-  useEffect(() => { if (refocus.current) root.current?.querySelector<HTMLElement>(`[data-id="${refocus.current}"]`)?.focus(); refocus.current = null; }, [state.projects, state.groups]);
+  useEffect(() => { if (refocus.current) root.current?.querySelector<HTMLElement>(`[data-id="${refocus.current}"]`)?.focus(); refocus.current = null; }, [state]);
   /** 위아래 키는 포커스를, Alt와 함께 누르면 순서를 옮긴다 */
   const onKeyDown = (e: KeyboardEvent) => {
     const from = e.target as HTMLElement;
@@ -33,26 +33,38 @@ export function Nav({ state, naming, setNaming, alive, renderRoom, onNew, onRemo
       return;
     }
     const id = from.dataset.id;
-    const project = state.projects.find((p) => p.id === id);
-    const list = project ? state.projects.filter((p) => p.groupId === project.groupId) : state.groups;
-    const at = list.findIndex((x) => x.id === id);
-    const next = list[at + step];
-    if (!id || at < 0 || !next) return;
-    void attempt(async () => { refocus.current = id; await (project ? api.moveProject : api.moveGroup)(id, next.id, step > 0); });
+    if (!id) return;
+    const groupId = state.projects.find((p) => p.id === id)?.groupId;
+    const list = groupId ? state.projects.filter((p) => p.groupId === groupId).map((p) => p.id) : state.top;
+    // 그룹의 끝에서 더 가면 그룹 밖으로 나온다
+    const next = list[list.indexOf(id) + step] ?? groupId;
+    if (!next) return;
+    void attempt(async () => { refocus.current = id; await api.moveItem(id, next, step > 0); });
   };
   const move = (id: string, groupId: string | null) => attempt(() => api.setProject(id, { groupId }));
-  /** 끌어온 프로젝트를 받는 자리. 빈 문자열은 그룹 없음 */
-  const drop = (groupId: string) => ({
-    onDragOver: (e: DragEvent) => { if (e.dataTransfer.types.includes(DRAG)) { e.preventDefault(); e.stopPropagation(); setOver(groupId); } },
-    onDrop: (e: DragEvent) => { const id = e.dataTransfer.getData(DRAG); setOver(null); if (id) { e.preventDefault(); e.stopPropagation(); void move(id, groupId || null); } },
+  /** 끌어온 것을 받는 자리. where가 놓일 위치를 정하고, 표시는 "id:before"처럼 남긴다 */
+  type Place = 'before' | 'after' | 'into';
+  const spot = (types: string[], id: string | null, where: (e: DragEvent) => Place) => ({
+    onDragOver: (e: DragEvent) => { if (types.some((t) => e.dataTransfer.types.includes(t))) { e.preventDefault(); e.stopPropagation(); setOver(`${id}:${where(e)}`); } },
+    onDrop: (e: DragEvent) => {
+      const from = types.map((t) => e.dataTransfer.getData(t)).find(Boolean);
+      if (!from) return;
+      const at = where(e);
+      setOver(null);
+      e.preventDefault();
+      e.stopPropagation();
+      void (at === 'into' && id ? move(from, id) : attempt(() => api.moveItem(from, id, at === 'after')));
+    },
   });
-
-  /** 다른 항목의 앞뒤에 놓는 자리 */
-  const spot = (type: string, id: string, put: (dragged: string, target: string, after: boolean) => Promise<void>) => ({
-    onDragOver: (e: DragEvent) => { if (e.dataTransfer.types.includes(type)) { e.preventDefault(); e.stopPropagation(); setOver(`${id}:${below(e) ? 'after' : 'before'}`); } },
-    onDrop: (e: DragEvent) => { const from = e.dataTransfer.getData(type); if (!from) return; const after = below(e); setOver(null); e.preventDefault(); e.stopPropagation(); void attempt(() => put(from, id, after)); },
-  });
-  const line = (id: string) => (over === `${id}:before` ? 'before' : over === `${id}:after` ? 'after' : '');
+  const half = (e: DragEvent): Place => (below(e) ? 'after' : 'before');
+  /** 프로젝트를 그룹 이름의 위쪽 끝이나 그룹의 맨 아래 틈에 놓으면 그룹 밖, 나머지는 안 */
+  const aroundGroup = (e: DragEvent): Place => {
+    if (e.dataTransfer.types.includes(DRAG_GROUP)) return half(e);
+    const box = e.currentTarget.getBoundingClientRect();
+    const head = e.currentTarget.querySelector('header')!.getBoundingClientRect();
+    return e.clientY < head.top + head.height * 0.35 ? 'before' : e.clientY > box.bottom - 8 ? 'after' : 'into';
+  };
+  const line = (id: string) => (over?.startsWith(`${id}:`) ? over.slice(id.length + 1) : '');
 
   const section = (p: Project | null) => {
     const rooms = state.rooms.filter((r) => r.projectId === (p?.id ?? null));
@@ -60,7 +72,7 @@ export function Nav({ state, naming, setNaming, alive, renderRoom, onNew, onRemo
     const name = p?.name ?? '폴더 없는 대화';
     const Icon = !p ? MessagesSquare : closed ? Folder : FolderOpen;
     return (
-      <section key={p?.id ?? 'none'} className={p ? line(p.id) : ''} {...(p ? spot(DRAG, p.id, api.moveProject) : {})}>
+      <section key={p?.id ?? 'none'} className={p ? line(p.id) : ''} {...(p ? spot(p.groupId ? [DRAG] : [DRAG, DRAG_GROUP], p.id, half) : {})}>
         <header title={p ? `${p.path}\n끌거나 Alt+↑↓로 옮겨요` : name} draggable={!!p} onDragStart={(e) => { e.dataTransfer.setData(DRAG, p!.id); e.dataTransfer.effectAllowed = 'move'; }} onDragEnd={() => setOver(null)}
           onContextMenu={(e) => { if (p) { e.preventDefault(); setMenu({ project: p, top: e.clientY, left: e.clientX }); } }}>
           <button type="button" className="fold" data-id={p?.id} aria-expanded={!closed} aria-label={name} onClick={() => attempt(() => (p ? api.setProject(p.id, { collapsed: !closed }) : api.setPrefs({ looseCollapsed: !closed })))}>
@@ -75,24 +87,22 @@ export function Nav({ state, naming, setNaming, alive, renderRoom, onNew, onRemo
   };
 
   return (
-    <nav ref={root} onKeyDown={onKeyDown} aria-label="프로젝트와 대화" className={over === '' ? 'over' : ''} {...drop('')} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null); }}>
-      {state.groups.map((g) => {
+    <nav ref={root} onKeyDown={onKeyDown} aria-label="프로젝트와 대화" className={line('null') && 'end'} {...spot([DRAG, DRAG_GROUP], null, () => 'after')} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null); }}>
+      {state.top.map((id) => {
+        const g = state.groups.find((x) => x.id === id);
+        if (!g) return section(state.projects.find((p) => p.id === id)!);
         const inside = state.projects.filter((p) => p.groupId === g.id);
-        const into = drop(g.id);
-        const beside = spot(DRAG_GROUP, g.id, api.moveGroup);
         return (
-          <div key={g.id} role="group" aria-label={g.name} className={`group ${over === g.id ? 'over' : line(g.id)}`}
-            onDragOver={(e) => { into.onDragOver(e); beside.onDragOver(e); }} onDrop={(e) => { into.onDrop(e); beside.onDrop(e); }}>
+          <div key={g.id} role="group" aria-label={g.name} className={`group ${line(g.id)}`} {...spot([DRAG, DRAG_GROUP], g.id, aroundGroup)}>
             <GroupHead group={g} count={inside.length} naming={naming === g.id} setNaming={setNaming} attempt={attempt} onDragEnd={() => setOver(null)}
               alive={g.collapsed && state.rooms.filter((r) => inside.some((p) => p.id === r.projectId)).map(alive)} />
             {!g.collapsed && inside.map(section)}
           </div>
         );
       })}
-      {state.projects.filter((p) => !p.groupId).map(section)}
       {section(null)}
       {menu && <Menu {...menu} groups={state.groups} onClose={() => setMenu(null)} onMove={(id) => move(menu.project.id, id)}
-        onNewGroup={() => attempt(async () => { const g = await api.addGroup(); await api.setProject(menu.project.id, { groupId: g.id }); setNaming(g.id); })}
+        onNewGroup={() => attempt(async () => { setNaming((await api.addGroup(menu.project.id)).id); })}
         onRemove={() => attempt(async () => { await api.removeProject(menu.project.id); onRemoved(menu.project.id); })} />}
     </nav>
   );

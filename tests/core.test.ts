@@ -150,22 +150,37 @@ describe('저장', () => {
     dirs.push(dir);
     const s = new Store(dir);
     const [a, b, c] = ['가', '나', '다'].map((n) => s.addProject(`C:\\순서\\${n}`));
-    const names = () => new Store(dir).state().projects.map((p) => p.name).join('');
-    s.moveProject(c.id, a.id, false);
-    expect(names()).toBe('다가나');
-    s.moveProject(c.id, b.id, true);
-    expect(names()).toBe('가나다');
-    s.moveProject(a.id, a.id, true);
-    expect(names()).toBe('가나다');
-    const [g, h] = [s.addGroup(), s.addGroup()];
-    s.moveGroup(h.id, g.id, false);
-    expect(new Store(dir).state().groups.map((x) => x.id)).toEqual([h.id, g.id]);
-    s.setProject(b.id, { groupId: g.id });
-    s.moveProject(a.id, b.id, false);
-    expect(s.state().projects.filter((p) => p.groupId === g.id).map((p) => p.name)).toEqual(['가', '나']);
-    s.moveProject(a.id, c.id, true);
-    expect(s.state().projects.find((p) => p.id === a.id)?.groupId).toBeUndefined();
-    expect(() => s.moveProject(a.id, 'x', true)).toThrow('프로젝트');
+    const top = () => { const t = new Store(dir).state(); return t.top.map((id) => [...t.groups, ...t.projects].find((x) => x.id === id)!.name).join(''); };
+    const inside = (id: string) => new Store(dir).state().projects.filter((p) => p.groupId === id).map((p) => p.name).join('');
+    s.moveItem(c.id, a.id, false);
+    expect(top()).toBe('다가나');
+    s.moveItem(c.id, b.id, true);
+    s.moveItem(a.id, a.id, true);
+    expect(top()).toBe('가나다');
+    const [g, h] = [s.addGroup(), s.addGroup(b.id)];
+    s.setGroup(g.id, { name: 'G' });
+    s.setGroup(h.id, { name: 'H' });
+    // 새 그룹은 맨 위, 프로젝트로 만든 그룹은 그 자리
+    expect(top()).toBe('G가H다');
+    expect(inside(h.id)).toBe('나');
+    // 폴더가 그룹 위로, 그룹이 폴더 아래로 간다
+    s.moveItem(c.id, g.id, false);
+    s.moveItem(g.id, h.id, true);
+    expect(top()).toBe('다가HG');
+    // 그룹 안의 원하는 자리로 들어가고 나온다
+    s.moveItem(a.id, b.id, false);
+    expect(inside(h.id)).toBe('가나');
+    expect(top()).toBe('다HG');
+    s.setProject(a.id, { groupId: null });
+    expect(top()).toBe('다H가G');
+    s.moveItem(b.id, null, true);
+    expect(top()).toBe('다H가G나');
+    s.moveItem(h.id, a.id, true);
+    s.setProject(a.id, { groupId: h.id });
+    s.setProject(b.id, { groupId: h.id });
+    s.removeGroup(h.id);
+    expect(top()).toBe('다가나G');
+    expect(() => s.moveItem(a.id, 'x', true)).toThrow('그룹');
   });
   it('다시 열어도 대화가 남고 첨부는 방 폴더 안에만 저장된다', () => {
     const dir = mkdtempSync(join(tmpdir(), 'aim-'));

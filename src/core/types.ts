@@ -77,6 +77,8 @@ export interface AgentLimit { agent: AgentId; windows: LimitWindow[]; error?: st
 export interface AppState {
   projects: Project[];
   groups: Group[];
+  /** 맨 바깥 목록의 순서. 그룹과, 그룹에 없는 프로젝트의 id */
+  top: string[];
   /** 폴더 없는 대화를 접었는지 */
   looseCollapsed: boolean;
   rooms: RoomSummary[];

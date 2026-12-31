@@ -7,18 +7,18 @@ const IMAGE = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
 const MAX_FILE = 25 * 1024 * 1024;
 const ID = /^[0-9a-f-]{36}$/;
 
-/** 목록에서 하나를 다른 것의 앞이나 뒤로 옮긴다 */
-function place<T extends { id: string }>(list: T[], id: string, targetId: string, after: boolean): T[] {
-  const item = list.find((x) => x.id === id);
-  if (!item || id === targetId) return list;
+/** 목록에서 하나를 다른 것의 앞이나 뒤로 옮긴다. 목록에 없던 것이면 끼워 넣는다 */
+function place<T>(list: T[], item: T, target: T, after: boolean): T[] {
+  if (item === target) return list;
   const rest = list.filter((x) => x !== item);
-  const at = rest.findIndex((x) => x.id === targetId);
-  return at < 0 ? list : rest.toSpliced(at + (after ? 1 : 0), 0, item);
+  const at = rest.indexOf(target);
+  return at < 0 ? [...rest, item] : rest.toSpliced(at + (after ? 1 : 0), 0, item);
 }
 
 export class Store {
   private projects: Project[] = [];
   private groups: Group[] = [];
+  private top: string[] = [];
   looseCollapsed = false;
   private avatars: AppState['avatars'] = {};
   agents: Record<AgentId, AgentSetting>;
@@ -32,6 +32,8 @@ export class Store {
     const settings = this.read(join(root, 'settings.json'));
     this.projects = settings?.projects ?? [];
     this.groups = settings?.groups ?? [];
+    this.top = settings?.top ?? [];
+    this.sortTop();
     this.looseCollapsed = !!settings?.looseCollapsed;
     this.avatars = settings?.avatars ?? {};
     this.servers = settings?.servers ?? [];
@@ -60,12 +62,21 @@ export class Store {
     renameSync(`${path}.tmp`, path);
   }
 
-  saveSettings() { this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, looseCollapsed: this.looseCollapsed, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme }); }
+  /** 빠진 것은 뒤에 붙이고 없어진 것은 뺀다 */
+  private sortTop() {
+    const ids = [...this.groups.map((g) => g.id), ...this.projects.filter((p) => !p.groupId).map((p) => p.id)];
+    this.top = [...new Set([...this.top.filter((id) => ids.includes(id)), ...ids])];
+  }
+
+  saveSettings() {
+    this.sortTop();
+    this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, top: this.top, looseCollapsed: this.looseCollapsed, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme });
+  }
 
   state(): AppState {
     const projects = this.projects.filter((p) => !p.hidden);
     const rooms = [...this.rooms.values()].filter((r) => !this.project(r.projectId)?.hidden).map(({ messages: _m, tasks: _t, chrome: _c, ...r }) => r).sort((a, b) => b.updatedAt - a.updatedAt);
-    return { projects, groups: this.groups, looseCollapsed: this.looseCollapsed, rooms, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme };
+    return { projects, groups: this.groups, top: this.top.filter((id) => !this.project(id)?.hidden), looseCollapsed: this.looseCollapsed, rooms, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme };
   }
 
   addProject(path: string): Project {
@@ -91,26 +102,35 @@ export class Store {
   setProject(id: string, p: { groupId?: string | null; collapsed?: boolean }) {
     const project = this.known(id);
     if (p.groupId !== undefined && p.groupId !== (project.groupId ?? null)) {
-      // 새로 들어간 곳의 맨 아래에 둔다
-      this.projects = [...this.projects.filter((x) => x !== project), project];
-      if (p.groupId === null) delete project.groupId;
-      else project.groupId = this.group(p.groupId).id;
+      if (p.groupId === null) {
+        // 있던 그룹 바로 아래로 나온다
+        this.top = place(this.top, id, project.groupId!, true);
+        delete project.groupId;
+      } else {
+        // 들어간 그룹의 맨 아래에 둔다
+        project.groupId = this.group(p.groupId).id;
+        this.projects = [...this.projects.filter((x) => x !== project), project];
+      }
     }
     if (p.collapsed !== undefined) project.collapsed = !!p.collapsed;
     this.saveSettings();
   }
 
-  /** 다른 프로젝트의 앞이나 뒤로 옮긴다. 그 프로젝트가 있는 그룹으로 들어간다 */
-  moveProject(id: string, targetId: string, after: boolean) {
-    const project = this.known(id);
-    const { groupId } = this.known(targetId);
-    if (groupId) project.groupId = groupId; else delete project.groupId;
-    this.projects = place(this.projects, id, targetId, after);
-    this.saveSettings();
-  }
-
-  moveGroup(id: string, targetId: string, after: boolean) {
-    this.groups = place(this.groups, this.group(id).id, this.group(targetId).id, after);
+  /** 프로젝트나 그룹을 다른 항목의 앞이나 뒤로 옮긴다. 대상이 없으면 맨 바깥의 끝으로 간다 */
+  moveItem(id: string, targetId: string | null, after: boolean) {
+    if (id === targetId) return;
+    const project = this.project(id);
+    if (!project) this.group(id);
+    const target = this.project(targetId);
+    if (targetId && !target) this.group(targetId);
+    if (project && target?.groupId) {
+      project.groupId = target.groupId;
+      this.projects = place(this.projects, project, target, after);
+    } else {
+      if (project) delete project.groupId;
+      const beside = target?.groupId ?? targetId;
+      if (beside !== id) this.top = beside ? place(this.top, id, beside, after) : [...this.top.filter((x) => x !== id), id];
+    }
     this.saveSettings();
   }
 
@@ -128,9 +148,13 @@ export class Store {
     return g;
   }
 
-  addGroup(): Group {
-    const g = { id: randomUUID(), name: '새 그룹' };
+  /** 새 그룹은 눈에 띄게 맨 위에 둔다. 프로젝트를 주면 그 자리에 만들고 안에 넣는다 */
+  addGroup(projectId?: string): Group {
+    const g: Group = { id: randomUUID(), name: '새 그룹' };
+    const project = projectId ? this.known(projectId) : undefined;
     this.groups.push(g);
+    this.top = project ? place(this.top, g.id, project.groupId ?? project.id, !!project.groupId) : [g.id, ...this.top];
+    if (project) project.groupId = g.id;
     this.saveSettings();
     return g;
   }
@@ -142,10 +166,12 @@ export class Store {
     this.saveSettings();
   }
 
-  /** 그룹만 푼다. 안에 있던 프로젝트는 그룹 밖으로 나온다 */
+  /** 그룹만 푼다. 안에 있던 프로젝트는 그 자리에 남는다 */
   removeGroup(id: string) {
+    const inside = this.projects.filter((p) => p.groupId === id);
+    this.top = this.top.flatMap((x) => (x === id ? inside.map((p) => p.id) : [x]));
+    for (const p of inside) delete p.groupId;
     this.groups = this.groups.filter((g) => g.id !== id);
-    for (const p of this.projects) if (p.groupId === id) delete p.groupId;
     this.saveSettings();
   }
 

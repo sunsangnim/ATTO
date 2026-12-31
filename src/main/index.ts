@@ -180,8 +180,7 @@ function handlers() {
     return project;
   });
   on('project:set', (id: string, p: { groupId?: string | null; collapsed?: boolean }) => { store.setProject(id, p); emitState(); });
-  on('project:move', (id: string, target: string, after: boolean) => { store.moveProject(id, target, !!after); emitState(); });
-  on('group:move', (id: string, target: string, after: boolean) => { store.moveGroup(id, target, !!after); emitState(); });
+  on('item:move', (id: string, target: string | null, after: boolean) => { store.moveItem(id, target, !!after); emitState(); });
   on('project:remove', (id: string) => {
     const rooms = store.roomsOf(id);
     if (rooms.some((r) => running.has(r.id) || workers.get(r.id)?.active)) throw new Error('회의나 작업을 먼저 멈춰 주세요');
@@ -190,7 +189,7 @@ function handlers() {
     store.hideProject(id);
     emitState();
   });
-  on('group:add', () => { const g = store.addGroup(); emitState(); return g; });
+  on('group:add', (projectId?: string) => { const g = store.addGroup(projectId); emitState(); return g; });
   on('group:set', (id: string, p: { name?: string; collapsed?: boolean }) => { store.setGroup(id, p); emitState(); });
   on('group:remove', (id: string) => { store.removeGroup(id); emitState(); });
   on('room:create', (projectId: string | null) => { const room = store.createRoom(projectId); emitState(); return room; });
