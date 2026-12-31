@@ -1,6 +1,6 @@
 {
   "name": "atto",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "private": true,
   "type": "module",
   "description": "ATTO(엣또, AI Talk Together On): 여러 AI가 단톡방에서 회의하는 앱",

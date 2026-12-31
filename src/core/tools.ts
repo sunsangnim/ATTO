@@ -40,6 +40,7 @@ export const within = (root: string, path: string) => { const rel = relative(roo
  * 윈도우의 짧은 이름(GIT~1), 끝의 점과 공백, 스트림(:)으로 .git을 돌려 쓰는 것도 막는다.
  */
 const GIT_ALIAS = /^(\.git|git~\d+)$/i;
+export const sneaky = (rel: string) => rel.split(sep).some((p) => p.includes(':') || (/[. ]$/.test(p) && p !== '.' && p !== '..') || GIT_ALIAS.test(p));
 export function inside(root: string, path: string): string {
   const base = realpathSync.native(root);
   const target = resolve(base, path);
@@ -48,7 +49,7 @@ export function inside(root: string, path: string): string {
   const rest: string[] = [];
   while (!existsSync(real)) { rest.unshift(real.slice(dirname(real).length).replace(/^[\\/]/, '')); real = dirname(real); }
   const rel = relative(base, join(realpathSync.native(real), ...rest));
-  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) || rel.split(sep).some((p) => p.includes(':') || /[. ]$/.test(p) || GIT_ALIAS.test(p))) throw new Error('작업 폴더 밖이거나 고칠 수 없는 경로예요');
+  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) || sneaky(rel)) throw new Error('작업 폴더 밖이거나 고칠 수 없는 경로예요');
   return join(base, rel);
 }
 

@@ -105,6 +105,9 @@ describe('API로 연결한 AI', () => {
     const e = await ask().catch((x) => x as Error);
     expect((e as Error).message).toContain('API 키를 확인');
     expect((e as Error).message).not.toContain('sk-');
+    seen = [];
+    reply = () => ({ sse: [{ error: { message: `${'가'.repeat(290)} ${seen[0].auth.slice(7)}` } }] });
+    expect((await ask().catch((x) => x as Error) as Error).message).not.toContain('sk-');
     await expect(listModels({ url: 'http://127.0.0.1:1/v1', key: '' })).rejects.toThrow('연결하지 못했어요');
   });
   it('멈추면 바로 끝난다', async () => {
@@ -114,6 +117,7 @@ describe('API로 연결한 AI', () => {
   });
   it('번호 없는 도구 호출도 나눈다', () => {
     const { said, add } = collect();
+    for (const index of [4294967294, -1, 1.5, '__proto__']) expect(() => collect().add({ choices: [{ delta: { tool_calls: [{ index, function: { name: 'a' } }] } }] })).toThrow('도구 호출');
     add({ choices: [{ delta: { tool_calls: [{ id: 'x', function: { name: 'a', arguments: '{}' } }] } }] });
     add({ choices: [{ delta: { tool_calls: [{ id: 'y', function: { name: 'b', arguments: {} } }] } }] });
     expect(said.tool_calls.map((t) => [t.id, t.function.name, t.function.arguments])).toEqual([['x', 'a', '{}'], ['y', 'b', '{}']]);
@@ -122,7 +126,8 @@ describe('API로 연결한 AI', () => {
     mkdirSync(join(cwd, '.git'));
     writeFileSync(join(cwd, '.git/config'), 'url = https://TOKEN@github.com');
     writeFileSync(join(cwd, '.git-credentials'), 'x');
-    for (const path of ['.git/config', '.GIT/config', '.git-credentials']) expect(() => readTool([cwd], 'read_file', { path }), path).toThrow('읽지 않아요');
+    for (const path of ['.git-credentials']) expect(() => readTool([cwd], 'read_file', { path }), path).toThrow('읽지 않아요');
+    for (const path of ['.git/config', '.GIT/config', 'git~1/config', '.git::$INDEX_ALLOCATION/config', '.git./config', '.env::$DATA', '.env.', 'src/a.txt:x']) expect(() => readTool([cwd], 'read_file', { path }), path).toThrow('읽을 수 없는');
     expect(() => readTool([cwd], 'search_files', { path: '.git', text: 'token' })).toThrow('.git 안');
     symlinkSync(dir, join(cwd, 'link'), 'junction');
     for (const path of ['../outside.txt', 'link/outside.txt', join(dir, 'outside.txt'), '.env']) expect(() => readTool([cwd], 'read_file', { path }), path).toThrow();

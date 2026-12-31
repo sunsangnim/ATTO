@@ -296,6 +296,8 @@ function handlers() {
   on('custom:remove', (id: AgentId) => {
     if (running.size || [...workers.values()].some((w) => w.active)) throw new Error('회의나 작업을 먼저 멈춰 주세요');
     store.removeAgent(id);
+    // 같은 이름으로 다른 서버를 추가하면 id를 이어받으므로 "계속 허용"은 지운다
+    for (const key of always) if (JSON.parse(key)[1] === id) always.delete(key);
     infos = infos.then((r) => (known = r.filter((i) => i.agent !== id)));
     emitState();
   });

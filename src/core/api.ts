@@ -1,9 +1,9 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isIP } from 'node:net';
-import { join, relative, resolve, sep } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import type { AskInput } from './agents';
 import { isRisky } from './git';
-import { callTool, cut, definitions, schema, str, within, type ToolOptions } from './tools';
+import { callTool, cut, definitions, schema, sneaky, str, within, type ToolOptions } from './tools';
 
 /** OpenAI 호환 API로 연결한 AI. 올라마, LM Studio, 오픈라우터, 그록, 딥시크 등이 이 형식을 쓴다 */
 export interface Api { url: string; key: string }
@@ -28,6 +28,9 @@ export function cleanUrl(text: string, key: string): string {
   return u.href.replace(/\/+$/, '').replace(/\/(chat\/completions|models)$/, '');
 }
 
+/** 오류 글에 키가 섞여 오면 가린다. 잘린 키가 남지 않게 줄이기 전에 부른다 */
+const hide = (api: Api, s: string) => (api.key ? s.replaceAll(api.key, '…') : s);
+
 async function request(api: Api, path: string, init: RequestInit): Promise<Response> {
   let r: Response;
   try {
@@ -40,9 +43,8 @@ async function request(api: Api, path: string, init: RequestInit): Promise<Respo
   const body = await r.text().catch(() => '');
   let why = '';
   try { const j = JSON.parse(body); why = String(j.error?.message ?? j.message ?? j.detail ?? (typeof j.error === 'string' ? j.error : '')); } catch { /* 글이 아니면 상태만 알린다 */ }
-  if (api.key) why = why.replaceAll(api.key, '…');
   const head = r.status === 401 || r.status === 403 ? 'API 키를 확인해 주세요' : r.status === 429 ? '한도를 넘었거나 요청이 너무 많아요' : `서버가 거절했어요 (${r.status})`;
-  throw new ApiError(r.status, why ? `${head}: ${why.slice(0, 300)}` : head);
+  throw new ApiError(r.status, why ? `${head}: ${hide(api, why).slice(0, 300)}` : head);
 }
 
 /** 쓸 수 있는 모델. 목록을 주지 않는 서버면 빈 배열이다 */
@@ -63,7 +65,7 @@ export async function listModels(api: Api): Promise<string[]> {
 export function collect() {
   const said: Said = { content: '', tool_calls: [], extra: {} };
   const add = (j: any) => {
-    if (j.error) throw new Error(String(j.error.message ?? j.error).slice(0, 300));
+    if (j.error) throw new Error(String(j.error.message ?? j.error));
     const d = j.choices?.[0]?.delta ?? j.choices?.[0]?.message;
     if (!d) return;
     if (typeof d.content === 'string') said.content += d.content;
@@ -74,6 +76,7 @@ export function collect() {
     (d.tool_calls ?? []).forEach((t: any, i: number) => {
       // 번호를 안 주는 서버는 id가 새로 올 때마다 다른 호출이다
       const at = t.index ?? (t.id ? (said.tool_calls.findIndex((x) => x?.id === t.id) + 1 || said.tool_calls.length + 1) - 1 : Math.max(0, said.tool_calls.length - 1, i));
+      if (!Number.isInteger(at) || at < 0 || at >= MAX_CALLS) throw new Error('도구 호출을 읽지 못했어요');
       const now = said.tool_calls[at];
       const args = typeof t.function?.arguments === 'object' ? JSON.stringify(t.function.arguments) : t.function?.arguments ?? '';
       said.tool_calls[at] = { ...now, ...t, index: undefined, id: t.id || now?.id || `call_${at}`, type: 'function', function: { name: t.function?.name || now?.function.name || '', arguments: (now?.function.arguments ?? '') + args } } as Call;
@@ -81,6 +84,8 @@ export function collect() {
   };
   return { said, add };
 }
+
+const MAX_CALLS = 128;
 
 async function complete(api: Api, body: object, signal: AbortSignal): Promise<Said> {
   const r = await request(api, '/chat/completions', { method: 'POST', signal, body: JSON.stringify({ ...body, stream: true }) });
@@ -112,13 +117,15 @@ const READERS = [
 /** 대상 폴더와 첨부 폴더 안만 읽는다. 링크로 바깥을 가리키는 경로와 비밀 파일은 거부한다 */
 export function readable(roots: string[], path: string): string {
   const target = resolve(roots[0], path);
-  if (!roots.some((r) => within(resolve(r), target))) throw new Error('현재 폴더 밖은 읽을 수 없어요');
+  const near = roots.map((r) => resolve(r)).filter((r) => within(r, target));
+  if (!near.length) throw new Error('현재 폴더 밖은 읽을 수 없어요');
+  // .git/config의 원격 주소에 토큰이 들어 있기도 하다. 다른 이름으로 돌려 부르는 것도 막는다
+  if (near.every((r) => sneaky(relative(r, target)))) throw new Error('.git 안이거나 읽을 수 없는 경로예요');
   if (!existsSync(target)) throw new Error('없는 경로예요');
   const real = realpathSync.native(target);
   const ok = roots.filter((r) => existsSync(r)).some((r) => within(realpathSync.native(r), real));
   if (!ok) throw new Error('현재 폴더 밖은 읽을 수 없어요');
-  // .git/config의 원격 주소에 토큰이 들어 있기도 하다
-  if (roots.filter((r) => existsSync(r)).some((r) => relative(realpathSync.native(r), real).split(sep).some((p) => p.toLowerCase() === '.git'))) throw new Error('.git 안은 읽지 않아요');
+  if (roots.filter((r) => existsSync(r)).map((r) => realpathSync.native(r)).filter((r) => within(r, real)).every((r) => sneaky(relative(r, real)))) throw new Error('.git 안이거나 읽을 수 없는 경로예요');
   if (isRisky(real.replaceAll('\\', '/'))) throw new Error('비밀 파일로 보여서 읽지 않아요');
   return real;
 }
@@ -220,6 +227,7 @@ export async function askApi(api: Api, input: AskInput, room?: ToolOptions): Pro
   } catch (e) {
     if (input.signal?.aborted) throw new Error('중단했어요');
     if (limit.aborted) throw new Error('응답 시간이 초과됐어요');
-    throw e;
+    if (e instanceof ApiError) throw e;
+    throw new Error(hide(api, (e as Error).message).slice(0, 300));
   }
 }
