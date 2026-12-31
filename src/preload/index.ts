@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AgentId, AgentInfo, AgentLimit, AgentSetting, Answer, AppEvent, AppState, GitStatus, Group, Phase, Project, Request, Room, SshServer, Task, TerminalInfo, Upload } from '../core/types';
+import type { AgentId, AgentInfo, AgentLimit, AgentSetting, Answer, AppEvent, AppState, GitStatus, Group, Phase, Project, Request, Room, SshServer, Task, TerminalInfo, Upload, VoiceStatus } from '../core/types';
 
 const api = {
   state: (): Promise<AppState> => ipcRenderer.invoke('state'),
@@ -19,6 +19,12 @@ const api = {
   setAvatar: (who: AgentId | 'user', file: Upload | null): Promise<void> => ipcRenderer.invoke('avatar', who, file),
   showMinutes: (id: string): Promise<void> => ipcRenderer.invoke('minutes', id),
   setChrome: (id: string, on: boolean): Promise<void> => ipcRenderer.invoke('room:chrome', id, on),
+  voice: {
+    status: (): Promise<VoiceStatus> => ipcRenderer.invoke('voice:status'),
+    download: (): Promise<void> => ipcRenderer.invoke('voice:download'),
+    warm: (): Promise<void> => ipcRenderer.invoke('voice:warm'),
+    transcribe: (sound: Float32Array): Promise<string> => ipcRenderer.invoke('voice:transcribe', sound),
+  },
   term: {
     open: (projectId: string | null, shell: TerminalInfo['shell']): Promise<TerminalInfo> => ipcRenderer.invoke('term:open', projectId, shell),
     ready: (id: string): Promise<string> => ipcRenderer.invoke('term:ready', id),
@@ -30,7 +36,7 @@ const api = {
   answer: (id: string, a: Answer): Promise<void> => ipcRenderer.invoke('answer', id, a),
   agents: (again = false): Promise<AgentInfo[]> => ipcRenderer.invoke('agents', again),
   setAgent: (agent: AgentId, s: AgentSetting): Promise<void> => ipcRenderer.invoke('agent:set', agent, s),
-  setPrefs: (p: Partial<Pick<AppState, 'chatWith' | 'theme' | 'looseCollapsed'>>): Promise<void> => ipcRenderer.invoke('prefs', p),
+  setPrefs: (p: Partial<Pick<AppState, 'chatWith' | 'theme' | 'looseCollapsed' | 'suggest'>>): Promise<void> => ipcRenderer.invoke('prefs', p),
   login: (agent: AgentId): Promise<void> => ipcRenderer.invoke('agent:login', agent),
   addServer: (s: Omit<SshServer, 'id'>): Promise<void> => ipcRenderer.invoke('ssh:add', s),
   pickKey: (): Promise<string | null> => ipcRenderer.invoke('ssh:key'),

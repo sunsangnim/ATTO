@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, Notification, protocol, screen, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, Notification, protocol, screen, session, shell } from 'electron';
 import { ask } from '../core/agents';
 import { readLimit } from '../core/limits';
 import * as git from '../core/git';
@@ -10,15 +10,17 @@ import { agentInfo, openLogin } from '../core/info';
 import { filesFrom, meetingStart } from '../core/context';
 import { chat, meeting } from '../core/meeting';
 import { Browser } from '../core/browser';
+import { cleanSuggestion, lightSetting, suggestPrompt } from '../core/suggest';
 import { Store } from '../core/store';
 import { openTools, sshArgs, sshRun, type Gate } from '../core/tools';
 import { AGENTS, AGENT_NAME, chatTarget, type AgentId, type AgentInfo, type AgentSetting, type Answer, type AppEvent, type AppState, type Attachment, type Phase, type Request, type Room, type SshServer, type Task, type Upload } from '../core/types';
 import { tree, Worker } from '../core/work';
 import { Terminals } from './terminals';
+import { Voice } from './voice';
 
 // 설치판과 npm start가 같은 데이터를 쓰게 폴더를 고정한다
 app.setPath('userData', process.env.AI_MEETING_DATA || join(app.getPath('appData'), 'ai-meeting'));
-protocol.registerSchemesAsPrivileged([{ scheme: 'media', privileges: { standard: true, secure: true } }]);
+protocol.registerSchemesAsPrivileged([{ scheme: 'media', privileges: { standard: true, secure: true } }, { scheme: 'voice', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 
 let win: BrowserWindow | null = null;
 let store: Store;
@@ -28,6 +30,7 @@ const running = new Map<string, Running>();
 const emit = (e: AppEvent) => { if (win && !win.isDestroyed()) win.webContents.send('event', e); };
 const terminals = new Terminals(emit);
 let browser: Browser;
+let voice: Voice;
 /** 테스트 창을 특정 모니터에만 띄울 때 쓴다 */
 function testArea() {
   const label = process.env.AI_MEETING_DISPLAY;
@@ -84,8 +87,8 @@ const gate: Gate = (r, signal) => new Promise((resolve) => {
   notify(r.kind === 'question' ? '질문이 있어요' : '승인이 필요해요', r.text.slice(0, 120));
 });
 
-async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: string; attachments: Attachment[]; signal: AbortSignal; tools: boolean; work: boolean; chrome?: boolean }) {
-  const common = { prompt: o.prompt, cwd: o.cwd, attachments: o.attachments, attachmentDir: o.room.messages.some((m) => m.attachments?.length) ? store.attachmentDir(o.room.id) : undefined, signal: o.signal, setting: store.agents[agent], work: o.work };
+async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: string; attachments: Attachment[]; signal: AbortSignal; tools: boolean; work: boolean; chrome?: boolean; setting?: AgentSetting }) {
+  const common = { prompt: o.prompt, cwd: o.cwd, attachments: o.attachments, attachmentDir: o.room.messages.some((m) => m.attachments?.length) ? store.attachmentDir(o.room.id) : undefined, signal: o.signal, setting: o.setting ?? store.agents[agent], work: o.work };
   const { room } = o;
   // 검토처럼 도구 없이 부르는 호출에는 크롬도 주지 않는다
   const chrome = !!room.chrome && o.chrome !== false;
@@ -126,9 +129,24 @@ function worker(roomId: string): Worker {
   return w;
 }
 
+/** 다음에 할 말을 추천하는 중인 방. 새 말을 보내면 그만둔다 */
+const hints = new Map<string, AbortController>();
+async function suggest(room: Room) {
+  const last = room.messages.findLast((m) => m.from !== 'system');
+  const info = known.find((i) => i.agent === last?.from);
+  if (!store.suggest || !last || last.error || !info || !active().includes(info.agent)) return;
+  const abort = new AbortController();
+  hints.set(room.id, abort);
+  try {
+    const text = cleanSuggestion(await askAgent(info.agent, { room, prompt: suggestPrompt(room.messages), cwd: join(store.root, 'empty'), attachments: [], signal: abort.signal, tools: false, chrome: false, work: false, setting: lightSetting(info, store.agents[info.agent]) }));
+    if (text && !abort.signal.aborted) emit({ type: 'suggest', roomId: room.id, text });
+  } catch { /* 추천은 없어도 된다 */ } finally { if (hints.get(room.id) === abort) hints.delete(room.id); }
+}
+
 function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' | 'chat', tools = false) {
   const room = store.room(roomId);
   if (!text.trim() && !uploads.length) return;
+  hints.get(roomId)?.abort();
   const attachments = store.attach(roomId, uploads);
   if (!room.messages.length) room.title = (text.trim() || attachments[0]?.name || '새 대화').split('\n')[0].slice(0, 40);
   room.messages.push({ id: randomUUID(), from: 'user', text, at: Date.now(), attachments });
@@ -166,6 +184,7 @@ function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' |
       running.delete(roomId);
       changed();
       emit({ type: 'busy', roomId, running: false, typing: [], phase: null });
+      if (!state.abort.signal.aborted) void suggest(room);
     }
   })();
 }
@@ -201,6 +220,7 @@ function handlers() {
   on('room:delete', (id: string) => {
     if (running.has(id) || workers.get(id)?.active) throw new Error('회의나 작업을 먼저 멈춰 주세요');
     if (store.room(id).tasks.some((t) => t.worktree)) throw new Error('아직 합치거나 버리지 않은 작업이 있어요');
+    hints.get(id)?.abort();
     workers.delete(id);
     store.deleteRoom(id);
     emitState();
@@ -215,6 +235,10 @@ function handlers() {
   on('term:write', (id: string, data: string) => terminals.write(id, data));
   on('term:resize', (id: string, cols: number, rows: number) => terminals.resize(id, cols, rows));
   on('term:close', (id: string) => terminals.close(id));
+  on('voice:status', () => voice.status());
+  on('voice:download', () => voice.download());
+  on('voice:warm', () => voice.warm());
+  on('voice:transcribe', (sound: Float32Array) => voice.transcribe(sound));
   on('send', send);
   on('stop', (id: string) => running.get(id)?.abort.abort());
   on('requests', () => [...requests.values()].map((r) => r.request));
@@ -227,7 +251,8 @@ function handlers() {
     store.saveSettings();
     emitState();
   });
-  on('prefs', (p: Partial<Pick<AppState, 'chatWith' | 'theme' | 'looseCollapsed'>>) => {
+  on('prefs', (p: Partial<Pick<AppState, 'chatWith' | 'theme' | 'looseCollapsed' | 'suggest'>>) => {
+    if (p.suggest !== undefined) store.suggest = !!p.suggest;
     if (p.looseCollapsed !== undefined) store.looseCollapsed = !!p.looseCollapsed;
     if (p.chatWith && (p.chatWith === 'all' || AGENTS.includes(p.chatWith))) store.chatWith = p.chatWith;
     if (p.theme && ['system', 'light', 'dark'].includes(p.theme)) nativeTheme.themeSource = store.theme = p.theme;
@@ -308,6 +333,7 @@ function createWindow() {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url);
     return { action: 'deny' };
   });
+  win.on('closed', () => voice.close()); // 숨은 창이 남으면 앱이 꺼지지 않는다
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL);
   else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'));
@@ -327,9 +353,13 @@ else {
       return ok ? net.fetch(pathToFileURL(path).href) : new Response(null, { status: 403 });
     });
     browser = new Browser({ profile: join(store.root, 'chrome-profile'), args: () => { const a = testArea(); return a ? [`--window-position=${a.x + 200},${a.y + 120}`, '--window-size=1100,800'] : []; } });
+    voice = new Voice(store.root, emit);
+    // 우리 창의 마이크만 허용하고 카메라는 막는다
+    session.defaultSession.setPermissionRequestHandler((wc, permission, done, details) =>
+      done(permission === 'media' ? wc === win?.webContents && !!(details as any).mediaTypes?.every((t: string) => t === 'audio') : wc === win?.webContents));
     void refreshInfo();
     handlers();
     createWindow();
   });
-  app.on('window-all-closed', () => { for (const r of running.values()) r.abort.abort(); for (const w of workers.values()) w.stopAll(); terminals.closeAll(); void browser.closeAll().finally(() => app.quit()); });
+  app.on('window-all-closed', () => { for (const r of running.values()) r.abort.abort(); for (const h of hints.values()) h.abort(); for (const w of workers.values()) w.stopAll(); terminals.closeAll(); void browser.closeAll().finally(() => app.quit()); });
 }

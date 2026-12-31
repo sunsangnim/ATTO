@@ -1,4 +1,4 @@
-import { Brain, Cpu, Image, Info, KeyRound, Link, LogIn, Plus, RefreshCw, RotateCcw, Server, TriangleAlert, Unlink, X } from 'lucide-react';
+import { Brain, Cpu, Image, Info, KeyRound, Link, LogIn, Plus, RefreshCw, RotateCcw, Server, Sparkles, TriangleAlert, Unlink, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AGENTS, AGENT_NAME, type AgentId, type AgentInfo, type AgentSetting, type AppState } from '../core/types';
 import { Avatar } from './Avatar';
@@ -45,7 +45,7 @@ export function Settings({ state, infos, checking, refresh, onClose }: { state: 
   );
   return (
     <dialog className="settings" ref={box} onClose={onClose} aria-label="설정">
-      <header>{photo('user')}<span className="grow" /><Btn icon={RefreshCw} label={checking ? '연결 확인 중' : '연결 다시 확인'} className={checking ? 'spin' : ''} disabled={checking} onClick={() => attempt(refresh)} /><Btn icon={X} label="닫기" onClick={() => box.current?.close()} /></header>
+      <header>{photo('user')}<span className="grow" /><Btn icon={Sparkles} aria-pressed={state.suggest} label={`다음 말 추천 ${state.suggest ? '켜짐' : '꺼짐'}`} hint="답이 끝나면 가벼운 모델을 한 번 더 불러서 한도를 조금 더 써요" onClick={() => attempt(() => window.api.setPrefs({ suggest: !state.suggest }))} /><Btn icon={RefreshCw} label={checking ? '연결 확인 중' : '연결 다시 확인'} className={checking ? 'spin' : ''} disabled={checking} onClick={() => attempt(refresh)} /><Btn icon={X} label="닫기" onClick={() => box.current?.close()} /></header>
       {error && <p className="bad" role="alert">{error}</p>}
 
       {!infos.length && checking && <SettingsRows count={AGENTS.length} />}

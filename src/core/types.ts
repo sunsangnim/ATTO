@@ -90,6 +90,8 @@ export interface AppState {
   /** 대화에서 답할 AI */
   chatWith: AgentId | 'all';
   theme: Theme;
+  /** 답이 끝나면 다음에 할 말을 추천한다 */
+  suggest: boolean;
 }
 export type Theme = 'system' | 'light' | 'dark';
 /** 고른 AI의 연결이 끊겼으면 연결된 첫 AI가 답한다 */
@@ -97,10 +99,14 @@ export const chatTarget = (chatWith: AppState['chatWith'], agents: AgentId[]): A
   chatWith === 'all' ? agents : agents.includes(chatWith) ? [chatWith] : agents.slice(0, 1);
 export interface Upload { name: string; data: ArrayBuffer }
 
+/** 받아쓰기 모델. progress는 내려받는 중일 때만 0~1 */
+export interface VoiceStatus { ready: boolean; size: number; progress: number | null }
 export type AppEvent =
+  | { type: 'voice'; status: VoiceStatus }
   | { type: 'state'; state: AppState }
   | { type: 'room'; room: Room }
   | { type: 'term'; id: string; data: string }
   | { type: 'term-exit'; id: string }
+  | { type: 'suggest'; roomId: string; text: string }
   | { type: 'requests'; requests: Request[] }
   | { type: 'busy'; roomId: string; running: boolean; typing: AgentId[]; phase: Phase | null };

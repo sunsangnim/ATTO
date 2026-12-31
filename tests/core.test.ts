@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +10,8 @@ import { parseClaude, parseCodex, parseGemini } from '../src/core/limits';
 import { chat, meeting, mentions, parseTasks, replaceTodo, type MeetingContext } from '../src/core/meeting';
 import { greeting } from '../src/renderer/greeting';
 import { filesFrom, meetingStart, SUMMARIZE_AT, talkSize, toSummarize, transcript } from '../src/core/context';
+import { cleanSuggestion, lightSetting } from '../src/core/suggest';
+import { downloadVoice, voiceReady } from '../src/core/voiceModel';
 import { Store } from '../src/core/store';
 import { chatTarget, type Room } from '../src/core/types';
 
@@ -182,6 +186,41 @@ describe('긴 대화', () => {
     // 작업에는 회의를 연 메시지부터의 첨부를 붙인다
     const m = [...r.messages, { id: '5', from: 'system' as const, text: '의장', at: 4, phase: 'roles' as const }, { id: '6', from: 'user' as const, text: '승인', at: 5 }];
     expect(filesFrom(m, meetingStart(m)).map((a) => a.id)).toEqual(['new']);
+  });
+});
+
+describe('다음 말 추천', () => {
+  it('한 줄짜리만 다듬어 쓴다', () => {
+    expect(cleanSuggestion(' "ㄱㄱ 다 넣어줘"\n')).toBe('ㄱㄱ 다 넣어줘');
+    expect(cleanSuggestion('사용자: 커밋해줘')).toBe('커밋해줘');
+    for (const bad of ['없음', '없음.', '', '설명입니다\n두 줄', '가'.repeat(81)]) expect(cleanSuggestion(bad)).toBe('');
+  });
+  it('가벼운 모델을 낮은 강도로 쓴다', () => {
+    const info = { agent: 'claude' as const, installed: true, loggedIn: true, efforts: ['low', 'high'], base: { model: '', effort: '' }, models: [{ id: 'opus', name: 'Opus 5.6', efforts: ['low'] }, { id: 'haiku', name: 'Haiku 5.5', efforts: [] }] };
+    const now = { enabled: true, model: 'opus', effort: 'high' };
+    expect(lightSetting(info, now)).toMatchObject({ model: 'haiku', effort: '' });
+    expect(lightSetting({ ...info, models: [info.models[0]] }, now)).toMatchObject({ model: 'opus', effort: 'low' });
+  });
+});
+
+describe('받아쓰기 모델', () => {
+  it('해시가 맞는 파일만 남기고 이미 있으면 다시 받지 않는다', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aim-'));
+    let hits = 0;
+    const server = createServer((_q, r) => { hits++; r.end('hello'); }).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const from = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+    const good = [{ name: 'a/b.onnx', size: 5, sha256: '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824' }];
+    try {
+      await expect(downloadVoice(dir, () => {}, undefined, [{ ...good[0], sha256: 'x' }], from)).rejects.toThrow('올바르지');
+      await expect(downloadVoice(dir, () => {}, undefined, [{ ...good[0], size: 3 }], from)).rejects.toThrow('올바르지');
+      expect(voiceReady(dir, good)).toBe(false);
+      let p = 0;
+      await downloadVoice(dir, (x) => { p = x; }, undefined, good, from);
+      expect([p, voiceReady(dir, good), hits]).toEqual([1, true, 3]);
+      await downloadVoice(dir, () => {}, undefined, good, from);
+      expect(hits).toBe(3);
+    } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
   });
 });
 

@@ -1,6 +1,6 @@
 {
   "name": "ai-meeting",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "private": true,
   "type": "module",
   "description": "클로드, 코덱스, 제미나이가 단톡방에서 회의하는 앱",
@@ -14,6 +14,7 @@
     "dist": "electron-vite build && electron-builder --win --publish never"
   },
   "devDependencies": {
+    "@huggingface/transformers": "^4.4.0",
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

@@ -25,6 +25,7 @@ export class Store {
   servers: SshServer[];
   chatWith: AppState['chatWith'];
   theme: AppState['theme'];
+  suggest: boolean;
   private rooms = new Map<string, Room>();
 
   constructor(readonly root: string) {
@@ -39,6 +40,7 @@ export class Store {
     this.servers = settings?.servers ?? [];
     this.chatWith = settings?.chatWith ?? 'claude';
     this.theme = settings?.theme ?? 'system';
+    this.suggest = settings?.suggest ?? true;
     this.agents = Object.fromEntries(AGENTS.map((a) => [a, { enabled: true, model: '', effort: '', ...settings?.agents?.[a] }])) as Record<AgentId, AgentSetting>;
     for (const f of readdirSync(join(root, 'rooms')).filter((n) => n.endsWith('.json'))) {
       const room = this.read(join(root, 'rooms', f)) as Room | null;
@@ -70,13 +72,13 @@ export class Store {
 
   saveSettings() {
     this.sortTop();
-    this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, top: this.top, looseCollapsed: this.looseCollapsed, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme });
+    this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, top: this.top, looseCollapsed: this.looseCollapsed, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest });
   }
 
   state(): AppState {
     const projects = this.projects.filter((p) => !p.hidden);
     const rooms = [...this.rooms.values()].filter((r) => !this.project(r.projectId)?.hidden).map(({ messages: _m, tasks: _t, chrome: _c, summary: _s, ...r }) => r).sort((a, b) => b.updatedAt - a.updatedAt);
-    return { projects, groups: this.groups, top: this.top.filter((id) => !this.project(id)?.hidden), looseCollapsed: this.looseCollapsed, rooms, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme };
+    return { projects, groups: this.groups, top: this.top.filter((id) => !this.project(id)?.hidden), looseCollapsed: this.looseCollapsed, rooms, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest };
   }
 
   addProject(path: string): Project {

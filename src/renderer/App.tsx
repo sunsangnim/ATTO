@@ -9,6 +9,7 @@ import { Btn, Mark } from './Btn';
 import { Avatar, mediaUrl } from './Avatar';
 import { greeting } from './greeting';
 import { FolderPicker } from './FolderPicker';
+import { Mic } from './Mic';
 import { Nav } from './Nav';
 import { Picker } from './Picker';
 import { AppSkeleton, LimitBars, LimitRows } from './Skeleton';
@@ -38,6 +39,7 @@ export function App() {
   const { infos, checking, refresh } = useAgents();
   const [hello, setHello] = useState(() => greeting());
   const [home, setHome] = useState<string | null>(null);
+  const [hints, setHints] = useState<Record<string, string>>({});
   const [naming, setNaming] = useState<string | null>(null);
   const current = useRef<string | null>(null);
 
@@ -52,7 +54,8 @@ export function App() {
       if (e.type === 'state') setState(e.state);
       else if (e.type === 'room') { if (e.room.id === current.current) setRoom(e.room); }
       else if (e.type === 'requests') setRequests(e.requests);
-      else if (e.type === 'busy') setBusy((b) => ({ ...b, [e.roomId]: e }));
+      else if (e.type === 'suggest') setHints((h) => ({ ...h, [e.roomId]: e.text }));
+      else if (e.type === 'busy') { setBusy((b) => ({ ...b, [e.roomId]: e })); if (e.running) setHints((h) => ({ ...h, [e.roomId]: '' })); }
     });
   }, []);
   useEffect(() => {
@@ -126,7 +129,7 @@ export function App() {
             </header>
             <Talk key={room.id} room={room} busy={now} avatars={state.avatars} onZoom={setZoom} />
             {requests.filter((r) => r.roomId === room.id).map((r) => <RequestCard key={r.id} request={r} avatars={state.avatars} />)}
-            <Composer key={`c${room.id}`} gauge={<Gauge room={room} />} running={now.running} picker={picker} onSend={(t, f, m, tools) => attempt(() => window.api.send(room.id, t, f, m, tools))} onError={setError} />
+            <Composer key={`c${room.id}`} gauge={<Gauge room={room} />} hint={state.suggest ? hints[room.id] : ''} onHintClose={() => setHints((h) => ({ ...h, [room.id]: '' }))} running={now.running} picker={picker} onSend={(t, f, m, tools) => attempt(() => window.api.send(room.id, t, f, m, tools))} onError={setError} />
           </>
         )}
         <Terminals projectId={project?.id ?? null} visible={terminal && !!room} onClose={() => setTerminal(false)} attempt={attempt} />
@@ -219,7 +222,7 @@ function Gauge({ room }: { room: Room }) {
   return <span className="gauge" role="img" aria-label={label} title={`${label} · 다 차면 다음 메시지 때 앞 대화를 요약해요`}><svg viewBox="0 0 20 20" width={20} height={20} aria-hidden><circle cx="10" cy="10" r="7.5" /><circle className="on" cx="10" cy="10" r="7.5" pathLength={100} strokeDasharray={`${used} 100`} /></svg></span>;
 }
 
-function Composer({ focusOn, gauge, running, picker: aiPicker, project, onSend, onError }: { /** 바뀌면 입력창에 커서를 둔다 */ focusOn?: string | null; gauge?: React.ReactNode; running: boolean; picker: (meeting: boolean) => React.ReactNode; project?: React.ReactNode; onSend: (text: string, files: Upload[], mode: 'meeting' | 'chat', tools: boolean) => Promise<boolean>; onError: (e: string) => void }) {
+function Composer({ focusOn, gauge, hint: hinted, onHintClose, running, picker: aiPicker, project, onSend, onError }: { /** 바뀌면 입력창에 커서를 둔다 */ focusOn?: string | null; gauge?: React.ReactNode; /** 추천하는 다음 말 */ hint?: string; onHintClose?: () => void; running: boolean; picker: (meeting: boolean) => React.ReactNode; project?: React.ReactNode; onSend: (text: string, files: Upload[], mode: 'meeting' | 'chat', tools: boolean) => Promise<boolean>; onError: (e: string) => void }) {
   const [text, setText] = useState('');
   const [mode, setMode] = useState<'meeting' | 'chat'>('chat');
   const [files, setFiles] = useState<{ file: File; url: string | null }[]>([]);
@@ -237,6 +240,18 @@ function Composer({ focusOn, gauge, running, picker: aiPicker, project, onSend, 
     if (big) onError(`${big.name}: 25MB까지만 첨부할 수 있어요`);
     setFiles((f) => [...f, ...all.filter((x) => x !== big && x.size <= 25 * 1024 * 1024).map((file) => ({ file, url: file.type.startsWith('image/') ? URL.createObjectURL(file) : null }))]);
   };
+  /** 받아쓴 글을 커서 자리에 넣는다 */
+  const insert = (said: string) => {
+    const t = input.current;
+    if (!t) return;
+    const [a, b] = [t.selectionStart, t.selectionEnd];
+    const before = t.value.slice(0, a);
+    const add = `${before && !/\s$/.test(before) ? ' ' : ''}${said}`;
+    setText(before + add + t.value.slice(b));
+    requestAnimationFrame(() => { t.focus(); t.setSelectionRange(a + add.length, a + add.length); });
+  };
+  const hint = !text && !running ? hinted : '';
+  const takeHint = () => { setText(hint!); input.current?.focus(); };
   const send = async () => {
     if (!text.trim() && !files.length) return;
     const uploads = await Promise.all(files.map(async ({ file }) => ({ name: file.name, data: await file.arrayBuffer() })));
@@ -259,10 +274,17 @@ function Composer({ focusOn, gauge, running, picker: aiPicker, project, onSend, 
         <Btn icon={Plus} size={21} label="파일 첨부" onClick={() => picker.current?.click()} />
         <input ref={picker} type="file" multiple hidden onChange={(e) => { add(e.target.files ?? []); e.target.value = ''; }} />
         {aiPicker(mode === 'meeting')}
-        <textarea ref={input} autoFocus value={text} rows={1} aria-label="메시지" placeholder={running ? '끼어들기' : mode === 'meeting' ? '안건을 적어 주세요' : '무엇이든 물어보세요'}
+        <div className="write">
+        <textarea ref={input} autoFocus value={text} rows={1} aria-label="메시지" aria-description={hint ? `추천: ${hint}. Tab을 누르면 채워요` : undefined} placeholder={hint ? '' : running ? '끼어들기' : mode === 'meeting' ? '안건을 적어 주세요' : '무엇이든 물어보세요'}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); add(e.clipboardData.files); } }}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
+          onKeyDown={(e) => {
+            if (hint && e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); takeHint(); }
+            if (hint && e.key === 'Escape') onHintClose?.();
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
+          }} />
+          {hint && <div className="ghost"><span title={hint}>{hint}</span><button type="button" tabIndex={-1} title="추천한 말 채우기 · Esc로 닫기" onClick={takeHint}>Tab</button></div>}
+        </div>
         {project}
         {gauge}
         {!running && <>
@@ -272,6 +294,7 @@ function Composer({ focusOn, gauge, running, picker: aiPicker, project, onSend, 
             <Btn icon={Users} aria-pressed={mode === 'meeting'} label="회의" hint="의견, 반박, 결론" onClick={() => setMode('meeting')} />
           </div>
         </>}
+        <Mic onText={insert} onError={onError} />
         <Btn icon={ArrowUp} size={20} className="send" disabled={!text.trim() && !files.length} label={running ? '끼어들기' : mode === 'meeting' ? '회의 시작' : '보내기'} onClick={send} />
       </div>
     </div>
