@@ -29,3 +29,15 @@ npm start
 데이터는 `%APPDATA%\ai-meeting`에 저장돼요. 옛 이름이지만 쓰던 대화를 잇기 위해 그대로 둬요.
 
 설계는 [docs/design.md](docs/design.md)에 있어요.
+
+## 주의
+
+AI가 이 컴퓨터에서 파일을 고치고 명령을 실행할 수 있는 앱이에요. 승인 카드의 내용을 꼭 확인하고 허락하세요.
+
+Anthropic, OpenAI, Google과 관련 없는 개인 프로젝트예요. 각 이름과 로고의 권리는 해당 회사에 있어요.
+
+## 저작권
+
+Copyright (c) 2026 sunsangnim. All rights reserved.
+
+코드는 볼 수 있게만 공개해요. 허락 없이 수정하거나 재배포하지 마세요.
