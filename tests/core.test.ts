@@ -6,6 +6,7 @@ import { agentCommand, parseReply, type Ask } from '../src/core/agents';
 import { parseAgyBase, parseAgyModels, parseClaudeModels, parseCodexBase } from '../src/core/info';
 import { parseClaude, parseCodex, parseGemini } from '../src/core/limits';
 import { chat, meeting, mentions, parseTasks, replaceTodo, type MeetingContext } from '../src/core/meeting';
+import { greeting } from '../src/renderer/greeting';
 import { Store } from '../src/core/store';
 import { chatTarget, type Room } from '../src/core/types';
 
@@ -118,6 +119,16 @@ describe('CLI 연결', () => {
     expect(parseClaude(claude).map((w) => [w.label, w.remaining])).toEqual([['5시간', 77], ['주간', 95]]);
     expect(parseCodex('{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":1,"windowDurationMins":300,"resetsAt":1798717181},"secondary":{"usedPercent":28,"windowDurationMins":10080,"resetsAt":1799219919}}}}').map((w) => [w.label, w.remaining])).toEqual([['5시간', 99], ['주간', 72]]);
     expect(parseGemini('Gemini Models\tWeekly Limit Remaining\t99%\t2027-01-01T08:51:15Z')[0]).toMatchObject({ label: '주간', remaining: 99 });
+  });
+});
+
+describe('첫 화면 문구', () => {
+  it('시간대에 맞게 나오고 바로 전 문구는 다시 나오지 않는다', () => {
+    const all = (hour: number, last = '') => Array.from({ length: 100 }, (_, i) => greeting(last, hour, i / 100));
+    expect(all(8)).toContain('좋은 아침이에요');
+    expect(all(20)).not.toContain('좋은 아침이에요');
+    expect(all(8, '좋은 아침이에요')).not.toContain('좋은 아침이에요');
+    for (let h = 0; h < 24; h++) expect(all(h).every(Boolean)).toBe(true);
   });
 });
 

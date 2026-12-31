@@ -6,6 +6,8 @@ import remarkGfm from 'remark-gfm';
 import { AGENTS, AGENT_NAME, type AgentId, type AgentLimit, type AppState, type Attachment, type Message, type Phase, type Request, type Room, type RoomSummary, type Upload } from '../core/types';
 import { Btn, Mark } from './Btn';
 import { Avatar, mediaUrl } from './Avatar';
+import { greeting } from './greeting';
+import { FolderPicker } from './FolderPicker';
 import { Nav } from './Nav';
 import { Picker } from './Picker';
 import { AppSkeleton, LimitBars, LimitRows } from './Skeleton';
@@ -33,6 +35,7 @@ export function App() {
   const [settings, setSettings] = useState(false);
   const [terminal, setTerminal] = useState(false);
   const { infos, checking, refresh } = useAgents();
+  const [hello, setHello] = useState(() => greeting());
   const [home, setHome] = useState<string | null>(null);
   const [naming, setNaming] = useState<string | null>(null);
   const current = useRef<string | null>(null);
@@ -65,7 +68,7 @@ export function App() {
     setBusy((b) => ({ ...b, [id]: r }));
   });
   /** 첫 화면으로 간다. 대화방은 첫 메시지를 보낼 때 만든다 */
-  const goHome = (projectId: string | null) => { current.current = null; setRoom(null); setHome(projectId); setError(''); };
+  const goHome = (projectId: string | null) => { current.current = null; setRoom(null); setHome(projectId); setError(''); setHello((last) => greeting(last)); };
   const start = (text: string, files: Upload[], mode: Mode, tools: boolean) => attempt(async () => {
     const id = (await window.api.createRoom(home)).id;
     await open(id);
@@ -101,9 +104,9 @@ export function App() {
         {error && <div className="error" role="alert">{error}<Btn icon={X} size={15} label="오류 닫기" onClick={() => setError('')} /></div>}
         {!room ? (
           <div className="home">
-            <h1>오늘은 무엇을 회의할까요?</h1>
-            <Composer key={`h${home}`} running={false} picker={picker} onSend={start} onError={setError}
-              project={<label className="folder" title="회의할 프로젝트"><Folder size={15} aria-hidden /><select aria-label="프로젝트" value={home ?? ''} onChange={(e) => setHome(e.target.value || null)}><option value="">—</option>{state.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>} />
+            <h1>{hello}</h1>
+            <Composer key="home" focusOn={home} running={false} picker={picker} onSend={start} onError={setError}
+              project={<FolderPicker state={state} value={home} onChange={setHome} />} />
             <div className="recent">
               {state.rooms.slice(0, 4).map((r) => <button key={r.id} onClick={() => open(r.id)}>{r.projectId ? <Folder size={17} aria-hidden /> : <MessageCircle size={17} aria-hidden />}<span>{r.title}</span></button>)}
             </div>
@@ -206,7 +209,7 @@ function Talk({ room, busy, avatars, onZoom }: { room: Room; busy: Busy; avatars
   );
 }
 
-function Composer({ running, picker: aiPicker, project, onSend, onError }: { running: boolean; picker: (meeting: boolean) => React.ReactNode; project?: React.ReactNode; onSend: (text: string, files: Upload[], mode: 'meeting' | 'chat', tools: boolean) => Promise<boolean>; onError: (e: string) => void }) {
+function Composer({ focusOn, running, picker: aiPicker, project, onSend, onError }: { /** 바뀌면 입력창에 커서를 둔다 */ focusOn?: string | null; running: boolean; picker: (meeting: boolean) => React.ReactNode; project?: React.ReactNode; onSend: (text: string, files: Upload[], mode: 'meeting' | 'chat', tools: boolean) => Promise<boolean>; onError: (e: string) => void }) {
   const [text, setText] = useState('');
   const [mode, setMode] = useState<'meeting' | 'chat'>('chat');
   const [files, setFiles] = useState<{ file: File; url: string | null }[]>([]);
@@ -214,6 +217,7 @@ function Composer({ running, picker: aiPicker, project, onSend, onError }: { run
   const [tools, setTools] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { input.current?.focus(); }, [focusOn]);
   // 내용에 맞춰 입력창 높이를 늘린다
   useEffect(() => { const t = input.current; if (t) { t.style.height = 'auto'; t.style.height = `${Math.min(t.scrollHeight, 220)}px`; } }, [text]);
 
