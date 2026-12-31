@@ -4,7 +4,7 @@ import Markdown from 'react-markdown';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkGfm from 'remark-gfm';
 import { SUMMARIZE_AT, talkSize } from '../core/context';
-import { AGENTS, AGENT_NAME, type AgentId, type AgentLimit, type AppState, type Attachment, type Message, type Phase, type Request, type Room, type RoomSummary, type Upload } from '../core/types';
+import { AGENTS, AGENT_NAME, BUILTIN, registerAgents, type AgentId, type AgentLimit, type AppState, type Attachment, type Message, type Phase, type Request, type Room, type RoomSummary, type Upload } from '../core/types';
 import { Btn, Mark } from './Btn';
 import { Avatar, mediaUrl } from './Avatar';
 import { greeting } from './greeting';
@@ -29,7 +29,7 @@ interface Busy { running: boolean; typing: AgentId[]; phase: Phase | null }
 const IDLE: Busy = { running: false, typing: [], phase: null };
 
 export function App() {
-  const [state, setState] = useState<AppState | null>(null);
+  const [state, show] = useState<AppState | null>(null);
   const [room, setRoom] = useState<Room | null>(null);
   const [busy, setBusy] = useState<Record<string, Busy>>({});
   const [zoom, setZoom] = useState<Attachment | null>(null);
@@ -37,7 +37,7 @@ export function App() {
   const [requests, setRequests] = useState<Request[]>([]);
   const [settings, setSettings] = useState(false);
   const [terminal, setTerminal] = useState(false);
-  const { infos, checking, refresh } = useAgents();
+  const { infos, checking, refresh, reload } = useAgents();
   const [hello, setHello] = useState(() => greeting());
   const [home, setHome] = useState<string | null>(null);
   const [hints, setHints] = useState<Record<string, string>>({});
@@ -49,6 +49,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    const setState = (s: AppState) => { registerAgents(s.custom); show(s); };
     void window.api.state().then(setState);
     void window.api.requests().then(setRequests);
     return window.api.onEvent((e) => {
@@ -85,7 +86,7 @@ export function App() {
   });
 
   if (!state) return <AppSkeleton />;
-  const agents = AGENTS.filter((a) => state.agents[a].enabled && infos.find((i) => i.agent === a)?.loggedIn);
+  const agents = AGENTS.filter((a) => state.agents[a]?.enabled && infos.find((i) => i.agent === a)?.loggedIn);
   const picker = (meeting: boolean) => <Picker state={state} infos={infos} agents={agents} checking={checking} meeting={meeting} refresh={refresh} onSettings={() => setSettings(true)} attempt={attempt} />;
   const project = state.projects.find((p) => p.id === room?.projectId);
   const now = (room && busy[room.id]) || IDLE;
@@ -103,7 +104,7 @@ export function App() {
           alive={(r) => <Dot key={r.id} running={!!busy[r.id]?.running} waiting={requests.some((q) => q.roomId === r.id)} />}
           onRemoved={(id) => { if (room?.projectId === id || (!room && home === id)) goHome(null); else if (home === id) setHome(null); }}
           renderRoom={(r) => <RoomItem key={r.id} room={r} active={r.id === room?.id} running={!!busy[r.id]?.running} waiting={requests.some((q) => q.roomId === r.id)} onOpen={() => open(r.id)} onDelete={() => remove(r.id)} />} />
-        <Limits agents={agents} expected={AGENTS.filter((a) => state.agents[a].enabled).length} checking={checking} avatars={state.avatars} onSettings={() => setSettings(true)} onError={setError} />
+        <Limits agents={agents} expected={AGENTS.filter((a) => state.agents[a]?.enabled).length} checking={checking} avatars={state.avatars} onSettings={() => setSettings(true)} onError={setError} />
       </aside>
 
       <main>
@@ -141,7 +142,7 @@ export function App() {
       </main>
 
       {room && (room.tasks.length > 0 || project) && <Side key={`s${room.id}`} room={room} project={project} agents={agents} avatars={state.avatars} attempt={attempt} />}
-      {settings && <Settings state={state} infos={infos} checking={checking} refresh={refresh} onClose={() => setSettings(false)} />}
+      {settings && <Settings state={state} infos={infos} checking={checking} refresh={refresh} reload={reload} onClose={() => setSettings(false)} />}
       {zoom && <div className="zoom" role="dialog" aria-label={zoom.name} onClick={() => setZoom(null)}><img src={mediaUrl(zoom.path)} alt={zoom.name} /></div>}
     </div>
   );
@@ -336,7 +337,7 @@ function Limits({ agents, expected, checking, avatars, onSettings, onError }: { 
   const dark = useDark();
   const [limits, setLimits] = useState<Partial<Record<AgentId, AgentLimit>>>({});
   const list = agents.join();
-  const refresh = useCallback(() => { for (const a of list ? (list.split(',') as AgentId[]) : []) void window.api.limit(a).then((l) => setLimits((x) => ({ ...x, [a]: l }))); }, [list]);
+  const refresh = useCallback(() => { for (const a of list.split(',').filter((x) => BUILTIN.includes(x))) void window.api.limit(a).then((l) => setLimits((x) => ({ ...x, [a]: l }))); }, [list]);
   useEffect(() => { refresh(); const t = setInterval(refresh, 5 * 60_000); return () => clearInterval(t); }, [refresh]);
   return (
     <div className="limits">
@@ -346,7 +347,7 @@ function Limits({ agents, expected, checking, avatars, onSettings, onError }: { 
           <Avatar who={a} src={avatars[a]} size={30} />
           <div className="grow">
             <strong className="sr">{AGENT_NAME[a]}</strong>
-            {!limits[a] ? <LimitBars /> : limits[a].error ? <small title={limits[a].error}>?</small> : limits[a].windows.map((w) => (
+            {!BUILTIN.includes(a) ? <small>{AGENT_NAME[a]}</small> : !limits[a] ? <LimitBars /> : limits[a].error ? <small title={limits[a].error}>?</small> : limits[a].windows.map((w) => (
               <div key={w.label} className="meter" title={`${AGENT_NAME[a]} ${w.label} 한도 ${w.remaining}% 남음 · ${w.resets}에 초기화`}>
                 <span>{w.label.replace('시간', 'h').replace('주간', '7d')}</span><div><i className={w.remaining < 20 ? 'low' : ''} style={{ width: `${w.remaining}%` }} /></div><b>{w.remaining}%</b>
               </div>

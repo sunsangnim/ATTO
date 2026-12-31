@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
-import { AGENTS, AGENT_NAME, type AgentId, type AgentSetting, type AppState, type Attachment, type Group, type Project, type Room, type SshServer, type Upload } from './types';
+import { AGENTS, AGENT_NAME, BUILTIN, registerAgents, type AgentId, type AgentSetting, type AppState, type Attachment, type CustomAgent, type Group, type Project, type Room, type SshServer, type Upload } from './types';
 
 const IMAGE = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
 const MAX_FILE = 25 * 1024 * 1024;
@@ -15,6 +15,9 @@ function place<T>(list: T[], item: T, target: T, after: boolean): T[] {
   return at < 0 ? [...rest, item] : rest.toSpliced(at + (after ? 1 : 0), 0, item);
 }
 
+/** key는 윈도우 계정으로 암호화한 값이고 화면에는 보내지 않는다 */
+export type SavedAgent = CustomAgent & { key?: string };
+
 export class Store {
   private projects: Project[] = [];
   private groups: Group[] = [];
@@ -22,6 +25,7 @@ export class Store {
   looseCollapsed = false;
   private avatars: AppState['avatars'] = {};
   agents: Record<AgentId, AgentSetting>;
+  custom: SavedAgent[];
   servers: SshServer[];
   chatWith: AppState['chatWith'];
   theme: AppState['theme'];
@@ -41,7 +45,9 @@ export class Store {
     this.chatWith = settings?.chatWith ?? 'claude';
     this.theme = settings?.theme ?? 'system';
     this.suggest = settings?.suggest ?? true;
-    this.agents = Object.fromEntries(AGENTS.map((a) => [a, { enabled: true, model: '', effort: '', ...settings?.agents?.[a] }])) as Record<AgentId, AgentSetting>;
+    this.custom = settings?.custom ?? [];
+    registerAgents(this.custom);
+    this.agents = Object.fromEntries(AGENTS.map((a) => [a, { enabled: true, model: '', effort: '', ...settings?.agents?.[a] }]));
     for (const f of readdirSync(join(root, 'rooms')).filter((n) => n.endsWith('.json'))) {
       const room = this.read(join(root, 'rooms', f)) as Room | null;
       if (!room?.id) continue;
@@ -72,13 +78,40 @@ export class Store {
 
   saveSettings() {
     this.sortTop();
-    this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, top: this.top, looseCollapsed: this.looseCollapsed, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest });
+    this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, top: this.top, looseCollapsed: this.looseCollapsed, avatars: this.avatars, agents: this.agents, custom: this.custom, servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest });
   }
 
   state(): AppState {
     const projects = this.projects.filter((p) => !p.hidden);
     const rooms = [...this.rooms.values()].filter((r) => !this.project(r.projectId)?.hidden).map(({ messages: _m, tasks: _t, chrome: _c, summary: _s, ...r }) => r).sort((a, b) => b.updatedAt - a.updatedAt);
-    return { projects, groups: this.groups, top: this.top.filter((id) => !this.project(id)?.hidden), looseCollapsed: this.looseCollapsed, rooms, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest };
+    return { projects, groups: this.groups, top: this.top.filter((id) => !this.project(id)?.hidden), looseCollapsed: this.looseCollapsed, rooms, avatars: this.avatars, agents: this.agents, custom: this.custom.map(({ key: _k, ...c }) => c), servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest };
+  }
+
+  /** 뺐던 이름을 다시 추가하면 지난 대화와 이어진다 */
+  addAgent(a: { name: string; url: string; key?: string; model: string }): SavedAgent {
+    const name = a.name.trim().slice(0, 30);
+    if (!name || /[@\p{Cc}]/u.test(name)) throw new Error('이름을 확인해 주세요');
+    const taken = [...AGENTS, ...AGENTS.map((x) => AGENT_NAME[x]), 'user', 'all', '모두', '사용자', '나', '안내'];
+    if (taken.some((x) => x.toLowerCase() === name.toLowerCase())) throw new Error('이미 있는 이름이에요. 다른 이름을 적어 주세요');
+    const old = this.custom.find((c) => c.name.toLowerCase() === name.toLowerCase());
+    const last = Math.max(0, ...this.custom.map((c) => Number(c.id.slice(3)) || 0));
+    const c: SavedAgent = { id: old?.id ?? `ai-${last + 1}`, name, url: a.url, ...(a.key ? { key: a.key } : {}) };
+    this.custom = [...this.custom.filter((x) => x !== old), c];
+    this.agents[c.id] = { enabled: true, model: a.model, effort: '' };
+    registerAgents(this.custom);
+    this.saveSettings();
+    return c;
+  }
+
+  /** 키와 주소는 지우고 이름만 남긴다 */
+  removeAgent(id: AgentId) {
+    const c = this.custom.find((x) => x.id === id && !x.removed);
+    if (!c) throw new Error('없는 AI예요');
+    this.custom = this.custom.map((x) => (x === c ? { id, name: c.name, url: '', removed: true } : x));
+    delete this.agents[id];
+    if (this.chatWith === id) this.chatWith = BUILTIN[0];
+    registerAgents(this.custom);
+    this.saveSettings();
   }
 
   addProject(path: string): Project {
@@ -230,7 +263,7 @@ export class Store {
   }
 
   setAvatar(who: AgentId | 'user', file: Upload | null) {
-    if (!['claude', 'codex', 'gemini', 'user'].includes(who)) throw new Error('잘못된 대상이에요');
+    if (![...AGENTS, 'user'].includes(who)) throw new Error('잘못된 대상이에요');
     if (file) {
       const ext = extname(file.name).toLowerCase();
       if (!IMAGE.has(ext)) throw new Error('이미지 파일만 쓸 수 있어요');

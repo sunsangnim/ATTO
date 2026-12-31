@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Ask } from './agents';
 import { filesFrom, line, toSummarize, transcript, turnStart } from './context';
-import { AGENTS, AGENT_NAME, type AgentId, type Message, type Phase, type Room, type Task } from './types';
+import { AGENTS, AGENT_NAME, writesByApp, type AgentId, type Message, type Phase, type Room, type Task } from './types';
 
 export interface MeetingContext {
   room: Room;
@@ -23,7 +23,14 @@ export interface MeetingContext {
 }
 
 export function mentions(text: string): AgentId[] {
-  return AGENTS.filter((a) => text.includes(`@${AGENT_NAME[a]}`) || new RegExp(`@${a}\\b`, 'i').test(text));
+  // 긴 이름부터 지워서 "@그록 미니"가 "그록"까지 부르지 않게 한다
+  const called = new Set<AgentId>();
+  for (const [name, a] of AGENTS.flatMap((a) => [[AGENT_NAME[a], a], [a, a]]).sort((x, y) => y[0].length - x[0].length)) {
+    const rest = text.replace(new RegExp(`@${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${/\w$/.test(name) ? '\\b' : ''}`, 'gi'), ' ');
+    if (rest !== text) called.add(a);
+    text = rest;
+  }
+  return AGENTS.filter((a) => called.has(a));
 }
 
 export function extractJson(text: string): any | null {
@@ -62,7 +69,7 @@ export function base(o: { agent: AgentId; role?: string; hasProject: boolean; ag
     '명령 실행과 SSH는 room 도구(run_command, ssh)로만 해. 매번 사용자가 승인하니 꼭 필요할 때만 쓰고, 거부되면 우회하지 마.',
     '파일을 읽고 찾는 데는 run_command를 쓰지 말고 네 기본 도구를 써.',
     o.work && '사용자의 결정이 필요하면 ask_user로 물어.',
-    o.work && o.agent === 'gemini' && '파일은 room의 write_file, edit_file, delete_file로만 고쳐.',
+    o.work && writesByApp(o.agent) && '파일은 room의 write_file, edit_file, delete_file로만 고쳐.',
   ].filter(Boolean).join(' ');
   return [
     `너는 단톡방에 참여한 "${AGENT_NAME[o.agent]}"야.${people}`,
@@ -156,14 +163,16 @@ export async function chat(ctx: MeetingContext): Promise<void> {
     withTalk(ctx, intro(ctx, a), '사용자의 마지막 메시지에 답해.'));
 }
 
+/** 추가한 AI는 id만으로 누구인지 알 수 없어서 이름을 붙인다 */
+const who = (agents: AgentId[]) => agents.map((a) => `${a}(${AGENT_NAME[a]})`).join(', ');
 const DEFAULT_ROLE: Record<AgentId, string> = { claude: '설계와 전체 구조', codex: '구현과 현실성 검토', gemini: '새로운 대안과 사용자 관점' };
 type Roles = Partial<Record<AgentId, string>>;
 
 async function assignRoles(ctx: MeetingContext): Promise<{ chair: AgentId; roles: Roles }> {
-  const fallback = { chair: ctx.agents[0], roles: DEFAULT_ROLE };
+  const fallback = { chair: ctx.agents[0], roles: Object.fromEntries(ctx.agents.map((a) => [a, DEFAULT_ROLE[a] ?? '빠진 점과 위험 찾기'])) };
   if (ctx.agents.length === 1) return fallback;
   const order = [
-    `사용자의 마지막 안건에 맞춰 이번 회의의 역할과 의장을 정해. 참가자는 ${ctx.agents.join(', ')}뿐이야. 관점이 겹치지 않게 하고, 누구를 편들지 마.`,
+    `사용자의 마지막 안건에 맞춰 이번 회의의 역할과 의장을 정해. 참가자는 ${who(ctx.agents)}뿐이야. JSON에는 괄호 앞의 id를 써. 관점이 겹치지 않게 하고, 누구를 편들지 마.`,
     '다른 말 없이 JSON만 답해:',
     `{"chair":"${ctx.agents.join('|')}","roles":{${ctx.agents.map((a) => `"${a}":"역할"`).join(',')}}}`,
   ].join('\n');
@@ -205,6 +214,7 @@ export async function meeting(ctx: MeetingContext): Promise<void> {
   const order = [
     '네가 의장이야. 회의를 정리해. 결론, 그 이유, 남은 쟁점 순서로 짧게 써. 의견이 갈렸으면 숨기지 마.',
     '실행할 작업이 있으면 각자의 강점과 회의 내용에 맞춰 분담하고, 맨 끝에 아래 형식의 JSON 코드 블록을 붙여. 없으면 tasks를 빈 배열로 둬.',
+    `assignee에는 괄호 앞의 id를 써: ${who(ctx.agents)}`,
     '```json\n{"tasks":[{"id":"1","title":"할 일","assignee":"' + ctx.agents.join('|') + '","detail":"그대로 실행할 수 있는 구체적인 지시","dependsOn":[]}]}\n```',
   ].join('\n');
   // 의장이 실패하면 남은 참가자가 이어받는다

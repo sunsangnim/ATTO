@@ -1,9 +1,9 @@
 {
   "name": "atto",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "private": true,
   "type": "module",
-  "description": "ATTO(엣또, AI Talk Together On): 클로드, 코덱스, 제미나이가 단톡방에서 회의하는 앱",
+  "description": "ATTO(엣또, AI Talk Together On): 여러 AI가 단톡방에서 회의하는 앱",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",

@@ -1,8 +1,10 @@
 import { transcript } from './context';
-import type { AgentInfo, AgentSetting, Message } from './types';
+import { BUILTIN, type AgentInfo, type AgentSetting, type Message } from './types';
 
 /** 추천에는 가벼운 모델을 쓴다. 이름으로 찾지 못하면 고른 모델을 낮은 강도로 쓴다 */
 export function lightSetting(info: AgentInfo, now: AgentSetting): AgentSetting {
+  // 추가한 AI는 모델마다 요금이 달라서 고른 모델만 쓴다
+  if (!BUILTIN.includes(info.agent)) return now;
   const small = info.models.find((m) => /haiku|luna|mini|nano|flash|lite/i.test(m.name));
   const model = small?.id ?? now.model;
   const efforts = info.models.find((m) => m.id === model)?.efforts ?? info.efforts;

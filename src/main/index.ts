@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, Notification, protocol, screen, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, Notification, protocol, safeStorage, screen, session, shell } from 'electron';
 import { ask } from '../core/agents';
+import { askApi, cleanUrl, listModels, type Api } from '../core/api';
 import { readLimit } from '../core/limits';
 import * as git from '../core/git';
 import { agentInfo, openLogin } from '../core/info';
@@ -12,8 +13,8 @@ import { chat, meeting } from '../core/meeting';
 import { Browser } from '../core/browser';
 import { cleanSuggestion, lightSetting, suggestPrompt } from '../core/suggest';
 import { Store } from '../core/store';
-import { openTools, sshArgs, sshRun, type Gate } from '../core/tools';
-import { AGENTS, AGENT_NAME, chatTarget, type AgentId, type AgentInfo, type AgentSetting, type Answer, type AppEvent, type AppState, type Attachment, type Phase, type Request, type Room, type SshServer, type Task, type Upload } from '../core/types';
+import { openTools, sshArgs, sshRun, type Gate, type ToolOptions } from '../core/tools';
+import { AGENTS, AGENT_NAME, BUILTIN, chatTarget, type AgentId, type AgentInfo, type AgentSetting, type Answer, type AppEvent, type AppState, type Attachment, type Phase, type Request, type Room, type SshServer, type Task, type Upload } from '../core/types';
 import { tree, Worker } from '../core/work';
 import { Terminals } from './terminals';
 import { Voice } from './voice';
@@ -51,9 +52,27 @@ function notify(title: string, body: string) {
 // ---- 연결된 AI ----
 let infos: Promise<AgentInfo[]>;
 let known: AgentInfo[] = [];
-const refreshInfo = () => (infos = Promise.all(AGENTS.map((a) => agentInfo(a, join(store.root, 'empty')))).then((r) => (known = r)));
+/** 사용자가 추가한 AI의 접속 정보. CLI로 부르는 AI면 undefined */
+function apiOf(agent: AgentId): Api | undefined {
+  const c = store.custom.find((x) => x.id === agent && !x.removed);
+  if (!c) return undefined;
+  let key = '';
+  try { if (c.key) key = safeStorage.decryptString(Buffer.from(c.key, 'base64')); } catch { throw new Error(`${c.name}의 저장된 키를 읽지 못했어요. 설정에서 뺐다가 다시 추가해 주세요`); }
+  return { url: c.url, key };
+}
+async function apiInfo(agent: AgentId): Promise<AgentInfo> {
+  const info: AgentInfo = { agent, installed: true, loggedIn: false, models: [], efforts: [], base: { model: '', effort: '' } };
+  try {
+    const now = store.agents[agent].model;
+    const ids = await listModels(apiOf(agent)!);
+    info.models = [...new Set([...ids, now])].map((id) => ({ id, name: id, efforts: [] }));
+    info.loggedIn = true;
+  } catch (e) { info.error = (e as Error).message; }
+  return info;
+}
+const refreshInfo = () => (infos = Promise.all(AGENTS.map((a) => (BUILTIN.includes(a) ? agentInfo(a, join(store.root, 'empty')) : apiInfo(a)))).then((r) => (known = r.filter((i) => AGENTS.includes(i.agent)))));
 /** 설치, 로그인되어 있고 앱에서 연결을 끊지 않은 AI */
-const active = () => known.filter((i) => i.loggedIn && store.agents[i.agent].enabled).map((i) => i.agent);
+const active = () => known.filter((i) => i.loggedIn && store.agents[i.agent]?.enabled).map((i) => i.agent);
 
 // ---- 사용자 승인과 질문 ----
 const requests = new Map<string, { request: Request; done: (a: Answer) => void }>();
@@ -87,12 +106,14 @@ const gate: Gate = (r, signal) => new Promise((resolve) => {
   notify(r.kind === 'question' ? '질문이 있어요' : '승인이 필요해요', r.text.slice(0, 120));
 });
 
-async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: string; attachments: Attachment[]; signal: AbortSignal; tools: boolean; work: boolean; chrome?: boolean; setting?: AgentSetting }) {
-  const common = { prompt: o.prompt, cwd: o.cwd, attachments: o.attachments, attachmentDir: o.room.messages.some((m) => m.attachments?.length) ? store.attachmentDir(o.room.id) : undefined, signal: o.signal, setting: o.setting ?? store.agents[agent], work: o.work };
+async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: string; attachments: Attachment[]; signal: AbortSignal; tools: boolean; work: boolean; chrome?: boolean; setting?: AgentSetting; plain?: boolean }) {
+  const common = { prompt: o.prompt, cwd: o.cwd, attachments: o.attachments, attachmentDir: o.room.messages.some((m) => m.attachments?.length) ? store.attachmentDir(o.room.id) : undefined, signal: o.signal, setting: o.setting ?? store.agents[agent], work: o.work, plain: o.plain };
+  const api = apiOf(agent);
+  const call = (tools?: ToolOptions) => (api ? askApi(api, common, tools) : ask(agent, common));
   const { room } = o;
   // 검토처럼 도구 없이 부르는 호출에는 크롬도 주지 않는다
   const chrome = !!room.chrome && o.chrome !== false;
-  if (!o.tools && !chrome) return ask(agent, common);
+  if (!o.tools && !chrome) return call();
   const session = chrome ? browser.session(async (origin) =>
     (await gate({ roomId: room.id, agent, kind: 'site', text: origin, where: '앱 전용 크롬' }, o.signal)).allow) : undefined;
   const share = (png: Buffer, caption: string) => {
@@ -100,12 +121,16 @@ async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: st
     room.messages.push({ id: randomUUID(), from: agent, text: caption, at: Date.now(), attachments });
     update(room);
   };
-  const tools = await openTools({
+  const options: ToolOptions = {
     commands: o.tools, browser: session, share,
     roomId: o.room.id, agent, cwd: o.cwd, work: o.work, servers: store.servers, gate, signal: o.signal,
     dir: join(store.root, 'tools'), runtime: { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } },
-  });
-  try { return await ask(agent, { ...common, tools: tools.link }); } finally { tools.close(); await session?.close(); }
+  };
+  try {
+    if (api) return await call(options);
+    const tools = await openTools(options);
+    try { return await ask(agent, { ...common, tools: tools.link }); } finally { tools.close(); }
+  } finally { await session?.close(); }
 }
 
 const update = (room: Room) => { store.saveRoom(room); emit({ type: 'room', room }); emitState(); };
@@ -138,7 +163,7 @@ async function suggest(room: Room) {
   const abort = new AbortController();
   hints.set(room.id, abort);
   try {
-    const text = cleanSuggestion(await askAgent(info.agent, { room, prompt: suggestPrompt(room.messages), cwd: join(store.root, 'empty'), attachments: [], signal: abort.signal, tools: false, chrome: false, work: false, setting: lightSetting(info, store.agents[info.agent]) }));
+    const text = cleanSuggestion(await askAgent(info.agent, { room, prompt: suggestPrompt(room.messages), cwd: join(store.root, 'empty'), attachments: [], signal: abort.signal, tools: false, chrome: false, work: false, plain: true, setting: lightSetting(info, store.agents[info.agent]) }));
     if (text && !abort.signal.aborted) emit({ type: 'suggest', roomId: room.id, text });
   } catch { /* 추천은 없어도 된다 */ } finally { if (hints.get(room.id) === abort) hints.delete(room.id); }
 }
@@ -171,7 +196,7 @@ function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' |
       const ctx = {
         room, changed, busy, agents, to: chatTarget(store.chatWith, agents), tools, chrome: !!room.chrome, signal: state.abort.signal, hasProject: !!project,
         ask: (agent: AgentId, i: { prompt: string; cwd: string; attachments: Attachment[]; plain?: boolean }) =>
-          askAgent(agent, { room, prompt: i.prompt, cwd: i.cwd, attachments: i.attachments, signal: state.abort.signal, tools: tools && !i.plain, chrome: !i.plain, work: false }),
+          askAgent(agent, { room, prompt: i.prompt, cwd: i.cwd, attachments: i.attachments, signal: state.abort.signal, tools: tools && !i.plain, chrome: !i.plain, work: false, plain: i.plain }),
         cwd: project?.path ?? join(store.root, 'empty'),
       };
       await (mode === 'meeting' ? meeting(ctx) : chat(ctx));
@@ -189,6 +214,7 @@ function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' |
   })();
 }
 
+const MODEL = /^[\w@~][\w.:/@~+-]{0,199}$/;
 function handlers() {
   const on = (name: string, fn: (...args: any[]) => unknown) => ipcMain.handle(name, (_e, ...args) => fn(...args));
   on('state', () => store.state());
@@ -246,9 +272,31 @@ function handlers() {
 
   on('agents', (again: boolean) => (again ? refreshInfo() : infos));
   on('agent:set', (agent: AgentId, s: AgentSetting) => {
-    if (!AGENTS.includes(agent) || ![s.model, s.effort].every((v) => /^[\w.-]*$/.test(v) && !v.startsWith('-'))) throw new Error('잘못된 설정이에요');
+    // CLI에는 실행 인자로 들어가서 글자를 좁힌다. API 모델 이름에는 / 와 : 도 쓴다
+    const fits = BUILTIN.includes(agent) ? [s.model, s.effort].every((v) => /^[\w.-]*$/.test(v) && !v.startsWith('-')) : MODEL.test(s.model) && !s.effort;
+    if (!AGENTS.includes(agent) || !fits) throw new Error('잘못된 설정이에요');
     store.agents[agent] = { enabled: !!s.enabled, model: s.model, effort: s.effort };
     store.saveSettings();
+    emitState();
+  });
+  on('custom:models', (url: string, key: string) => listModels({ url: cleanUrl(url, key.trim()), key: key.trim() }));
+  on('custom:add', async (a: { name: string; url: string; key: string; model: string }) => {
+    const key = a.key.trim();
+    const api = { url: cleanUrl(a.url, key), key };
+    if (!MODEL.test(a.model)) throw new Error('모델 이름을 확인해 주세요');
+    if (key && !safeStorage.isEncryptionAvailable()) throw new Error('이 컴퓨터에서는 키를 암호화해서 저장할 수 없어요');
+    // 주소와 키, 모델이 맞는지 한마디 주고받아 확인한다
+    await askApi(api, { prompt: '연결 확인이야. "네"라고만 답해.', cwd: join(store.root, 'empty'), attachments: [], plain: true, signal: AbortSignal.timeout(120_000), setting: { enabled: true, model: a.model, effort: '' } });
+    const { id } = store.addAgent({ name: a.name, url: api.url, model: a.model, key: key && safeStorage.encryptString(key).toString('base64') });
+    const info = await apiInfo(id);
+    infos = infos.then((r) => (known = [...r.filter((i) => i.agent !== id), info]));
+    await infos;
+    emitState();
+  });
+  on('custom:remove', (id: AgentId) => {
+    if (running.size || [...workers.values()].some((w) => w.active)) throw new Error('회의나 작업을 먼저 멈춰 주세요');
+    store.removeAgent(id);
+    infos = infos.then((r) => (known = r.filter((i) => i.agent !== id)));
     emitState();
   });
   on('prefs', (p: Partial<Pick<AppState, 'chatWith' | 'theme' | 'looseCollapsed' | 'suggest'>>) => {
@@ -259,7 +307,7 @@ function handlers() {
     store.saveSettings();
     emitState();
   });
-  on('agent:login', (agent: AgentId) => { if (AGENTS.includes(agent)) openLogin(agent, join(store.root, 'empty')); });
+  on('agent:login', (agent: AgentId) => { if (BUILTIN.includes(agent)) openLogin(agent, join(store.root, 'empty')); });
 
   on('ssh:add', async (s: SshServer) => {
     if (!s.name.trim() || store.servers.some((x) => x.name === s.name)) throw new Error('다른 이름을 적어 주세요');
@@ -317,7 +365,7 @@ function handlers() {
   on('git:connect', (p: string, url: string) => git.connect(repo(p), url.trim()));
   on('git:create', (p: string, name: string, isPublic: boolean) => git.createGithub(repo(p), name.trim(), isPublic));
 
-  on('limit', (agent: AgentId) => { if (AGENTS.includes(agent)) return readLimit(agent, join(store.root, 'empty')); });
+  on('limit', (agent: AgentId) => { if (BUILTIN.includes(agent)) return readLimit(agent, join(store.root, 'empty')); });
   on('avatar', (who: AgentId | 'user', file: Upload | null) => { store.setAvatar(who, file); emitState(); });
   on('minutes', (id: string) => shell.showItemInFolder(store.saveMinutes(store.room(id))));
 }

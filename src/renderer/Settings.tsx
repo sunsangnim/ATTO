@@ -1,7 +1,8 @@
 import { Brain, Cpu, Image, Info, KeyRound, Link, LogIn, Plus, RefreshCw, RotateCcw, Server, Sparkles, TriangleAlert, Unlink, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AGENTS, AGENT_NAME, type AgentId, type AgentInfo, type AgentSetting, type AppState } from '../core/types';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { AGENTS, AGENT_NAME, BUILTIN, type AgentId, type AgentInfo, type AgentSetting, type AppState } from '../core/types';
 import { Avatar } from './Avatar';
+import { AddAgent } from './AddAgent';
 import { Btn, Mark } from './Btn';
 import { SettingsRows } from './Skeleton';
 
@@ -13,7 +14,7 @@ export function useAgents() {
     try { setInfos(await window.api.agents(again)); } finally { setChecking(false); }
   }, []);
   useEffect(() => { void load(false); }, [load]);
-  return { infos, checking, refresh: useCallback(() => load(true), [load]) };
+  return { infos, checking, refresh: useCallback(() => load(true), [load]), reload: useCallback(() => load(false), [load]) };
 }
 
 /** 모델을 바꾼 설정. 새 모델에 없는 추론 강도는 버린다 */
@@ -23,10 +24,18 @@ export function withModel(i: AgentInfo, s: AgentSetting, id: string): AgentSetti
   return { ...s, model: id, effort: fits && s.effort ? s.effort : next && i.agent === 'gemini' ? (next.efforts.includes('medium') ? 'medium' : next.efforts[0] ?? '') : '' };
 }
 
+/** 모델이 수백 개인 곳도 있어서 글자를 쳐서 좁힌다 */
+function ModelInput({ models, value, onPick }: { models: string[]; value: string; onPick: (m: string) => void }) {
+  const [text, setText] = useState(value);
+  const id = useId();
+  useEffect(() => setText(value), [value]);
+  return <><input list={id} aria-label="모델" value={text} onFocus={() => setText('')} onBlur={() => { const t = text.trim(); if (t && t !== value && (models.includes(t) || models.length < 2)) onPick(t); else setText(value); }} onChange={(e) => { setText(e.target.value); if (models.includes(e.target.value)) onPick(e.target.value); }} placeholder={value} /><datalist id={id}>{models.map((m) => <option key={m} value={m} />)}</datalist></>;
+}
+
 export const EFFORT: Record<string, string> = { low: '낮음', medium: '보통', high: '높음', xhigh: '매우 높음', max: '최대', ultra: '울트라', persistent: '지속' };
 const EMPTY = { name: '', target: '', port: '22', keyPath: '' };
 
-export function Settings({ state, infos, checking, refresh, onClose }: { state: AppState; infos: AgentInfo[]; checking: boolean; refresh: () => Promise<void>; onClose: () => void }) {
+export function Settings({ state, infos, checking, refresh, reload, onClose }: { state: AppState; infos: AgentInfo[]; checking: boolean; refresh: () => Promise<void>; reload: () => Promise<void>; onClose: () => void }) {
   const [error, setError] = useState('');
   const [server, setServer] = useState(EMPTY);
   const [testing, setTesting] = useState(false);
@@ -49,7 +58,8 @@ export function Settings({ state, infos, checking, refresh, onClose }: { state: 
       {error && <p className="bad" role="alert">{error}</p>}
 
       {!infos.length && checking && <SettingsRows count={AGENTS.length} />}
-      {infos.map((i) => {
+      {infos.filter((i) => state.agents[i.agent]).map((i) => {
+        const own = !BUILTIN.includes(i.agent);
         const s = state.agents[i.agent];
         const set = (p: Partial<AgentSetting>) => attempt(() => window.api.setAgent(i.agent, { ...s, ...p }));
         const model = i.models.find((m) => m.id === s.model);
@@ -61,18 +71,20 @@ export function Settings({ state, infos, checking, refresh, onClose }: { state: 
           <section key={i.agent} className={connected ? '' : 'off'}>
             <div className="row">
               {photo(i.agent)}
-              <strong className="grow">{AGENT_NAME[i.agent]} {!i.installed && <Mark icon={TriangleAlert} className="warn" label="CLI가 설치돼 있지 않아요" />}</strong>
-              {i.installed && !i.loggedIn && <Btn icon={LogIn} className="primary" label="로그인 창 열기" onClick={() => attempt(() => window.api.login(i.agent))} />}
+              <strong className="grow">{AGENT_NAME[i.agent]} {!i.installed && <Mark icon={TriangleAlert} className="warn" label="CLI가 설치돼 있지 않아요" />}{i.error && <Mark icon={TriangleAlert} className="warn" label={i.error} />} {own && <small>{state.custom.find((c) => c.id === i.agent)?.url}</small>}</strong>
+              {!own && i.installed && !i.loggedIn && <Btn icon={LogIn} className="primary" label="로그인 창 열기" onClick={() => attempt(() => window.api.login(i.agent))} />}
               {i.loggedIn && (s.enabled ? <Btn icon={Unlink} className="danger" label="연결 해제" title="연결 해제 · 이 앱에서만 빠져요. 오르카나 터미널의 로그인은 그대로예요" onClick={() => set({ enabled: false })} /> : <Btn icon={Link} className="primary" label="연결" onClick={() => set({ enabled: true })} />)}
+              {own && <Btn icon={X} className="danger" size={16} label={`${AGENT_NAME[i.agent]} 빼기`} hint="저장한 키를 지워요. 지난 대화는 남아요" onClick={() => attempt(async () => { await window.api.removeAgent(i.agent); await reload(); })} />}
             </div>
             {connected && <div className="row">
-              <label title="모델"><Cpu size={16} aria-label="모델" /><select value={s.model} onChange={(e) => set(withModel(i, s, e.target.value))}><option value="">{i.base.model ? `${i.base.model} (기본)` : '기본'}</option>{i.models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
-              <label title="추론 강도 · 높이면 더 오래 생각하고 한도도 더 써요"><Brain size={16} aria-label="추론 강도" /><select value={s.effort} onChange={(e) => set({ effort: e.target.value })}>{!mustPick && <option value="">{!s.model && i.base.effort ? `${EFFORT[i.base.effort] ?? i.base.effort} (기본)` : '기본'}</option>}{efforts.map((e) => <option key={e} value={e}>{EFFORT[e] ?? e}</option>)}</select></label>
+              <label title="모델"><Cpu size={16} aria-label="모델" />{own ? <ModelInput models={i.models.map((m) => m.id)} value={s.model} onPick={(m) => set({ model: m })} /> : <select value={s.model} onChange={(e) => set(withModel(i, s, e.target.value))}><option value="">{i.base.model ? `${i.base.model} (기본)` : '기본'}</option>{i.models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>}</label>
+              {!own && <label title="추론 강도 · 높이면 더 오래 생각하고 한도도 더 써요"><Brain size={16} aria-label="추론 강도" /><select value={s.effort} onChange={(e) => set({ effort: e.target.value })}>{!mustPick && <option value="">{!s.model && i.base.effort ? `${EFFORT[i.base.effort] ?? i.base.effort} (기본)` : '기본'}</option>}{efforts.map((e) => <option key={e} value={e}>{EFFORT[e] ?? e}</option>)}</select></label>}
               {i.agent === 'codex' && <Mark icon={Info} label="코덱스가 파일을 읽거나 작업 폴더 안에서 돌리는 명령은 승인 없이 자체 샌드박스에서 실행돼요" />}
             </div>}
           </section>
         );
       })}
+      <AddAgent attempt={attempt} onAdded={reload} />
       <h3><Server size={16} aria-label="SSH 서버" /><Mark icon={Info} label="키로 접속하는 서버만 돼요. 키 내용은 저장하지 않아요. AI는 여기 있는 서버에서 승인받은 명령만 실행해요" /></h3>
       {state.servers.map((s) => <div key={s.id} className="row"><strong className="grow">{s.name} <small>{s.target}:{s.port}</small></strong><Btn icon={X} className="danger" size={16} label={`${s.name} 서버 빼기`} onClick={() => attempt(() => window.api.removeServer(s.id))} /></div>)}
       <form className="row wrap" onSubmit={(e) => {

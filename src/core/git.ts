@@ -32,7 +32,7 @@ const nested = (root: string, path: string) => {
 
 const attempt = (cwd: string, args: string[]) => git(cwd, args).then((s) => s.trim(), () => '');
 
-const RISKY = /(^|\/)(\.env(\.|$)|id_(rsa|ed25519|ecdsa|dsa)|\.npmrc$|\.netrc$|credentials?(\.|$)|secrets?(\.|$)|service-account)|\.(pem|key|p12|pfx|jks|keystore|ppk)$/i;
+const RISKY = /(^|\/)(\.env(\.|$)|id_(rsa|ed25519|ecdsa|dsa)|\.npmrc$|\.netrc$|\.git-credentials$|credentials?(\.|$)|secrets?(\.|$)|service-account)|\.(pem|key|p12|pfx|jks|keystore|ppk)$/i;
 export const isRisky = (path: string) => RISKY.test(path) && !/\.env\.(example|sample|template)$/i.test(path);
 
 export async function files(cwd: string, pre: string[] = []): Promise<GitFile[]> {

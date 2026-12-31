@@ -1,4 +1,4 @@
-import type { AgentId } from '../core/types';
+import { AGENT_NAME, type AgentId } from '../core/types';
 
 export const mediaUrl = (path: string) => `media://f/${encodeURIComponent(path)}`;
 
@@ -10,8 +10,14 @@ const ICONS: Record<AgentId | 'user', { bg: string; art: React.ReactNode }> = {
   user: { bg: '#8a94a6', art: <g fill="#fff"><circle cx="20" cy="15.500" r="6" /><path d="M8.500 33c1-7 5.500-10 11.500-10s10.500 3 11.500 10z" /></g> },
 };
 
+/** 추가한 AI는 이름 첫 글자로 그린다 */
+const letter = (who: AgentId) => ({
+  bg: `hsl(${((Number(who.slice(3)) || 0) * 137 + 60) % 360} 50% 42%)`,
+  art: <text x="20" y="20" dy=".35em" textAnchor="middle" fill="#fff" fontSize="19" fontWeight="700">{[...(AGENT_NAME[who] ?? '?')][0].toUpperCase()}</text>,
+});
+
 export function Avatar({ who, src, size = 40 }: { who: AgentId | 'user'; src?: string; size?: number }) {
   if (src) return <img className="avatar" src={mediaUrl(src)} width={size} height={size} alt="" />;
-  const { bg, art } = ICONS[who];
+  const { bg, art } = ICONS[who] ?? letter(who);
   return <svg className="avatar" viewBox="0 0 40 40" width={size} height={size} aria-hidden><rect width="40" height="40" fill={bg} />{art}</svg>;
 }

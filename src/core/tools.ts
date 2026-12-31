@@ -5,7 +5,7 @@ import net from 'node:net';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ToolLink } from './agents';
 import type { BrowserSession } from './browser';
-import type { AgentId, Answer, Request, SshServer } from './types';
+import { writesByApp, type AgentId, type Answer, type Request, type SshServer } from './types';
 
 export type Gate = (r: Omit<Request, 'id'>, signal?: AbortSignal) => Promise<Answer>;
 export interface ToolOptions {
@@ -31,7 +31,10 @@ export interface ToolOptions {
 const MAX_OUTPUT = 30_000;
 const BRIDGE = `const s=require('net').connect(process.argv[2]);process.stdin.pipe(s);s.pipe(process.stdout);s.on('close',()=>process.exit(0));s.on('error',()=>process.exit(1));`;
 
-const cut = (s: string) => (s.length > MAX_OUTPUT ? `${s.slice(0, MAX_OUTPUT / 2)}\n…(중간 생략)…\n${s.slice(-MAX_OUTPUT / 2)}` : s);
+export const cut = (s: string) => (s.length > MAX_OUTPUT ? `${s.slice(0, MAX_OUTPUT / 2)}\n…(중간 생략)…\n${s.slice(-MAX_OUTPUT / 2)}` : s);
+
+/** 글자만 보고 폴더 안인지 가린다. 네트워크 경로(\\서버)는 있는지 확인만 해도 그 서버에 접속하므로 파일을 건드리기 전에 부른다 */
+export const within = (root: string, path: string) => { const rel = relative(root, path); return !isAbsolute(rel) && rel.split(sep)[0] !== '..'; };
 
 /** 작업 폴더 안의 경로만 돌려준다. 링크로 바깥을 가리키는 경로와 .git은 거부한다.
  * 윈도우의 짧은 이름(GIT~1), 끝의 점과 공백, 스트림(:)으로 .git을 돌려 쓰는 것도 막는다.
@@ -40,6 +43,7 @@ const GIT_ALIAS = /^(\.git|git~\d+)$/i;
 export function inside(root: string, path: string): string {
   const base = realpathSync.native(root);
   const target = resolve(base, path);
+  if (!within(base, target)) throw new Error('작업 폴더 밖이거나 고칠 수 없는 경로예요');
   let real = target;
   const rest: string[] = [];
   while (!existsSync(real)) { rest.unshift(real.slice(dirname(real).length).replace(/^[\\/]/, '')); real = dirname(real); }
@@ -83,15 +87,15 @@ function shell(file: string, args: string[], cwd: string, signal?: AbortSignal):
   });
 }
 
-const str = (description: string) => ({ type: 'string', description });
-const schema = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties) });
+export const str = (description: string) => ({ type: 'string', description });
+export const schema = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties) });
 
-function definitions(o: ToolOptions) {
+export function definitions(o: ToolOptions) {
   return [
     ...(o.commands ? [{ name: 'run_command', description: 'PC의 Git Bash에서 명령을 실행한다. 사용자가 단톡방에서 승인해야 실행된다. 꼭 필요한 명령만 요청하고, 거부되면 같은 일을 다른 명령으로 다시 시도하지 않는다.', inputSchema: schema({ command: str('실행할 bash 명령') }) }] : []),
     ...(o.commands && o.servers.length ? [{ name: 'ssh', description: `등록된 서버에서 명령을 실행한다. 사용자 승인이 필요하다. 서버: ${o.servers.map((s) => s.name).join(', ')}`, inputSchema: schema({ server: { type: 'string', enum: o.servers.map((s) => s.name) }, command: str('서버에서 실행할 명령') }) }] : []),
     ...(o.work ? [{ name: 'ask_user', description: '사용자의 결정이 있어야 진행할 수 있을 때 단톡방에 묻고 답을 기다린다.', inputSchema: schema({ question: str('질문') }) }] : []),
-    ...(o.work && o.agent === 'gemini' ? [
+    ...(o.work && writesByApp(o.agent) ? [
       { name: 'write_file', description: '작업 폴더 안에 파일을 만들거나 전체 내용을 바꾼다.', inputSchema: schema({ path: str('작업 폴더 기준 상대 경로'), content: str('파일 전체 내용') }) },
       { name: 'edit_file', description: '작업 폴더 안 파일의 일부를 바꾼다. old_text는 파일에 정확히 한 번 나와야 한다.', inputSchema: schema({ path: str('작업 폴더 기준 상대 경로'), old_text: str('바꿀 원문'), new_text: str('새 내용') }) },
       { name: 'delete_file', description: '작업 폴더 안의 파일 하나를 지운다.', inputSchema: schema({ path: str('작업 폴더 기준 상대 경로') }) },

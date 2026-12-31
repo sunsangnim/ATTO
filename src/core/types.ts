@@ -1,6 +1,18 @@
-export const AGENTS = ['claude', 'codex', 'gemini'] as const;
-export type AgentId = (typeof AGENTS)[number];
+export type AgentId = string;
+/** CLI로 부르는 AI. 나머지는 사용자가 API로 추가한다 */
+export const BUILTIN: AgentId[] = ['claude', 'codex', 'gemini'];
+/** 지금 쓸 수 있는 AI. 추가한 AI는 registerAgents로 넣는다 */
+export const AGENTS: AgentId[] = [...BUILTIN];
 export const AGENT_NAME: Record<AgentId, string> = { claude: '클로드', codex: '코덱스', gemini: '제미나이' };
+/** 사용자가 추가한 AI. OpenAI 호환 API로 부른다 */
+export interface CustomAgent { id: AgentId; name: string; url: string; /** 뺐어도 지난 대화에 이름이 나오게 남긴다 */ removed?: boolean }
+/** 메인과 화면이 상태를 받을 때마다 부른다 */
+export function registerAgents(custom: CustomAgent[]) {
+  AGENTS.splice(BUILTIN.length, Infinity, ...custom.filter((c) => !c.removed).map((c) => c.id));
+  for (const c of custom) AGENT_NAME[c.id] = c.name;
+}
+/** 앱의 파일 도구로만 파일을 고치는 AI */
+export const writesByApp = (a: AgentId) => a !== 'claude' && a !== 'codex';
 
 export interface Attachment { id: string; name: string; path: string; image: boolean }
 export type Phase = 'summary' | 'chat' | 'roles' | 'opinion' | 'rebuttal' | 'conclusion';
@@ -35,7 +47,7 @@ export interface Task {
 }
 export interface AgentSetting { enabled: boolean; model: string; effort: string }
 export interface ModelOption { id: string; name: string; efforts: string[] }
-export interface AgentInfo { agent: AgentId; installed: boolean; loggedIn: boolean; models: ModelOption[]; efforts: string[]; /** 고르지 않았을 때 CLI가 쓰는 모델 이름과 추론 강도. 모르면 빈 문자열 */ base: { model: string; effort: string } }
+export interface AgentInfo { agent: AgentId; /** 연결하지 못한 이유 */ error?: string; installed: boolean; loggedIn: boolean; models: ModelOption[]; efforts: string[]; /** 고르지 않았을 때 CLI가 쓰는 모델 이름과 추론 강도. 모르면 빈 문자열 */ base: { model: string; effort: string } }
 export interface SshServer { id: string; name: string; target: string; port: number; keyPath: string }
 /** 사용자의 답을 기다리는 요청 */
 export interface Request {
@@ -86,6 +98,7 @@ export interface AppState {
   rooms: RoomSummary[];
   avatars: Partial<Record<AgentId | 'user', string>>;
   agents: Record<AgentId, AgentSetting>;
+  custom: CustomAgent[];
   servers: SshServer[];
   /** 대화에서 답할 AI */
   chatWith: AgentId | 'all';
