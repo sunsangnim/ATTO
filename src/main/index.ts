@@ -15,6 +15,7 @@ import { cleanSuggestion, lightSetting, suggestPrompt } from '../core/suggest';
 import { Store } from '../core/store';
 import { openTools, sshArgs, sshRun, type Gate, type ToolOptions } from '../core/tools';
 import { AGENTS, AGENT_NAME, BUILTIN, chatTarget, type AgentId, type AgentInfo, type AgentSetting, type Answer, type AppEvent, type AppState, type Attachment, type Phase, type Request, type Room, type SshServer, type Task, type Upload } from '../core/types';
+import { checkUpdate, runUpdate } from '../core/update';
 import { tree, Worker } from '../core/work';
 import { Terminals } from './terminals';
 import { Voice } from './voice';
@@ -171,6 +172,7 @@ async function suggest(room: Room) {
 function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' | 'chat', tools = false) {
   const room = store.room(roomId);
   if (!text.trim() && !uploads.length) return;
+  if (updating) throw new Error(`${AGENT_NAME[updating]}를 업데이트하는 중이에요. 끝나면 다시 보내 주세요`);
   hints.get(roomId)?.abort();
   const attachments = store.attach(roomId, uploads);
   if (!room.messages.length) room.title = (text.trim() || attachments[0]?.name || '새 대화').split('\n')[0].slice(0, 40);
@@ -214,6 +216,8 @@ function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' |
   })();
 }
 
+/** 업데이트 중인 AI. 그동안 새 회의와 작업을 막는다 */
+let updating: AgentId | null = null;
 const MODEL = /^[\w@~][\w.:/@~+-]{0,199}$/;
 function handlers() {
   const on = (name: string, fn: (...args: any[]) => unknown) => ipcMain.handle(name, (_e, ...args) => fn(...args));
@@ -225,7 +229,7 @@ function handlers() {
     emitState();
     return project;
   });
-  on('project:set', (id: string, p: { groupId?: string | null; collapsed?: boolean }) => { store.setProject(id, p); emitState(); });
+  on('project:set', (id: string, p: { groupId?: string | null }) => { store.setProject(id, p); emitState(); });
   on('item:move', (id: string, target: string | null, after: boolean) => { store.moveItem(id, target, !!after); emitState(); });
   on('project:remove', (id: string) => {
     const rooms = store.roomsOf(id);
@@ -301,15 +305,25 @@ function handlers() {
     infos = infos.then((r) => (known = r.filter((i) => i.agent !== id)));
     emitState();
   });
-  on('prefs', (p: Partial<Pick<AppState, 'chatWith' | 'theme' | 'looseCollapsed' | 'suggest'>>) => {
+  on('prefs', (p: Partial<Pick<AppState, 'chatWith' | 'theme' | 'panel' | 'suggest'>>) => {
     if (p.suggest !== undefined) store.suggest = !!p.suggest;
-    if (p.looseCollapsed !== undefined) store.looseCollapsed = !!p.looseCollapsed;
+    if (p.panel !== undefined) store.panel = !!p.panel;
     if (p.chatWith && (p.chatWith === 'all' || AGENTS.includes(p.chatWith))) store.chatWith = p.chatWith;
     if (p.theme && ['system', 'light', 'dark'].includes(p.theme)) nativeTheme.themeSource = store.theme = p.theme;
     store.saveSettings();
     emitState();
   });
   on('agent:login', (agent: AgentId) => { if (BUILTIN.includes(agent)) openLogin(agent, join(store.root, 'empty')); });
+
+  on('updates', () => Promise.all(BUILTIN.map((a) => checkUpdate(a, join(store.root, 'empty')))));
+  on('agent:update', async (agent: AgentId) => {
+    if (!BUILTIN.includes(agent)) throw new Error('없는 AI예요');
+    if (updating) throw new Error('다른 업데이트가 끝나면 다시 해 주세요');
+    if (running.size || hints.size || [...workers.values()].some((w) => w.active)) throw new Error('회의나 작업이 끝난 뒤에 업데이트해 주세요');
+    updating = agent;
+    try { await infos; await runUpdate(agent, join(store.root, 'empty')); } finally { updating = null; }
+    await refreshInfo();
+  });
 
   on('ssh:add', async (s: SshServer) => {
     if (!s.name.trim() || store.servers.some((x) => x.name === s.name)) throw new Error('다른 이름을 적어 주세요');
@@ -343,9 +357,9 @@ function handlers() {
     for (const t of room.tasks) t.dependsOn = t.dependsOn.filter((d) => d !== id);
     update(room);
   });
-  on('task:approve', async (roomId: string) => { await infos; await worker(roomId).approve(); });
+  on('task:approve', async (roomId: string) => { if (updating) throw new Error('업데이트가 끝나면 다시 해 주세요'); await infos; await worker(roomId).approve(); });
   on('task:stop', (roomId: string, id: string) => worker(roomId).stop(id));
-  on('task:handoff', (roomId: string, id: string, to: AgentId, note: string) => worker(roomId).handoff(id, to, note));
+  on('task:handoff', (roomId: string, id: string, to: AgentId, note: string) => { if (updating) throw new Error('업데이트가 끝나면 다시 해 주세요'); return worker(roomId).handoff(id, to, note); });
   on('task:merge', (roomId: string, id: string) => worker(roomId).merge(id));
   on('task:discard', (roomId: string, id: string) => worker(roomId).discard(id));
   on('task:diff', (roomId: string, id: string) => {
@@ -367,7 +381,7 @@ function handlers() {
   on('git:connect', (p: string, url: string) => git.connect(repo(p), url.trim()));
   on('git:create', (p: string, name: string, isPublic: boolean) => git.createGithub(repo(p), name.trim(), isPublic));
 
-  on('limit', (agent: AgentId) => { if (BUILTIN.includes(agent)) return readLimit(agent, join(store.root, 'empty')); });
+  on('limit', (agent: AgentId) => { if (BUILTIN.includes(agent) && agent !== updating) return readLimit(agent, join(store.root, 'empty')); });
   on('avatar', (who: AgentId | 'user', file: Upload | null) => { store.setAvatar(who, file); emitState(); });
   on('minutes', (id: string) => shell.showItemInFolder(store.saveMinutes(store.room(id))));
 }

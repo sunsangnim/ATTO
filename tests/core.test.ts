@@ -11,6 +11,8 @@ import { chat, meeting, mentions, parseTasks, replaceTodo, type MeetingContext }
 import { greeting } from '../src/renderer/greeting';
 import { filesFrom, meetingStart, SUMMARIZE_AT, talkSize, toSummarize, transcript } from '../src/core/context';
 import { cleanSuggestion, lightSetting } from '../src/core/suggest';
+import { newer, versionOf } from '../src/core/update';
+import { byDay } from '../src/renderer/Sessions';
 import { downloadVoice, voiceReady } from '../src/core/voiceModel';
 import { Store } from '../src/core/store';
 import { chatTarget, type Room } from '../src/core/types';
@@ -242,11 +244,11 @@ describe('저장', () => {
     const p = s.addProject('C:\\시험\\가');
     const g = s.addGroup();
     s.setGroup(g.id, { name: ' 회사 ', collapsed: true });
-    s.setProject(p.id, { groupId: g.id, collapsed: true });
-    expect(new Store(dir).state()).toMatchObject({ groups: [{ name: '회사', collapsed: true }], projects: [{ groupId: g.id, collapsed: true }] });
+    s.setProject(p.id, { groupId: g.id });
+    expect(new Store(dir).state()).toMatchObject({ groups: [{ name: '회사', collapsed: true }], projects: [{ groupId: g.id }] });
     // 새로 쓰면 접힌 곳이 펴진다
     const r = s.createRoom(p.id);
-    expect(s.state()).toMatchObject({ groups: [{ collapsed: false }], projects: [{ collapsed: false }] });
+    expect(s.state()).toMatchObject({ groups: [{ collapsed: false }] });
     s.hideProject(p.id);
     expect(new Store(dir).state()).toMatchObject({ projects: [], rooms: [] });
     expect(s.addProject('c:\\시험\\가').id).toBe(p.id);
@@ -307,5 +309,21 @@ describe('저장', () => {
     expect(a.image).toBe(true);
     expect(new Store(dir).room(r.id).messages[0].text).toBe('안녕');
     expect(readFileSync(s.saveMinutes(r), 'utf8')).toContain('안녕');
+  });
+});
+
+describe('업데이트', () => {
+  it('버전을 숫자로 비교한다', () => {
+    expect([versionOf('2.1.358 (Claude Code)'), versionOf('codex-cli 0.180.0'), versionOf('없음')]).toEqual(['2.1.358', '0.180.0', '']);
+    expect([newer('0.180.0', '0.99.9'), newer('1.6.7', '1.6.7'), newer('1.6.7', '1.6.10'), newer('2.0.0', '1.9.9')]).toEqual([true, false, false, true]);
+  });
+});
+
+describe('대화 목록', () => {
+  it('자정을 기준으로 날짜별로 묶고 빈 묶음은 뺀다', () => {
+    const at = (d: number, h: number) => ({ id: `${d}-${h}`, title: '', projectId: null, createdAt: 0, updatedAt: new Date(2026, 0, d, h).getTime() });
+    const got = byDay([at(20, 9), at(20, 0), at(19, 23), at(14, 0), at(13, 23)], new Date(2026, 0, 20, 10));
+    expect(got.map(([l, r]) => [l, r.map((x) => x.id)])).toEqual([['오늘', ['20-9', '20-0']], ['어제', ['19-23']], ['지난 7일', ['14-0']], ['그 이전', ['13-23']]]);
+    expect(byDay([at(13, 1)], new Date(2026, 0, 20)).map(([l]) => l)).toEqual(['그 이전']);
   });
 });

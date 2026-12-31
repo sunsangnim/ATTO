@@ -1,5 +1,5 @@
-import { ArrowDownToLine, ArrowRightLeft, ArrowUpFromLine, Ban, Check, CircleCheck, CircleDashed, CirclePause, Clock, Eye, GitBranch, GitCompare, GitMerge, Globe, Link, ListChecks, LoaderCircle, Lock, Pencil, Play, Plus, RefreshCw, ShieldAlert, Square, Trash2, TriangleAlert, X, type LucideIcon } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { MessagesSquare, PanelRightClose, PanelRightOpen, ArrowDownToLine, ArrowRightLeft, ArrowUpFromLine, Ban, Check, CircleCheck, CircleDashed, CirclePause, Clock, Eye, GitBranch, GitCompare, GitMerge, Globe, Link, ListChecks, LoaderCircle, Lock, Pencil, Play, Plus, RefreshCw, ShieldAlert, Square, Trash2, TriangleAlert, X, type LucideIcon } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AGENT_NAME, type AgentId, type AppState, type GitStatus, type Project, type Room, type Task, type TaskStatus } from '../core/types';
 import { Avatar } from './Avatar';
 import { Btn, Mark } from './Btn';
@@ -11,16 +11,31 @@ const STATUS: Record<TaskStatus, string> = { todo: '승인 전', waiting: '순�
 
 const STATUS_ICON: Record<TaskStatus, LucideIcon> = { todo: CircleDashed, waiting: Clock, running: LoaderCircle, review: Eye, ready: CircleCheck, failed: CirclePause, merged: GitMerge, discarded: Ban };
 
-export function Side(p: Props) {
-  const [tab, setTab] = useState<'tasks' | 'git'>('tasks');
+/** 오른쪽 칸. 대화 목록은 늘 있고, 분담표와 Git은 볼 것이 있을 때만 나온다. 접으면 아이콘만 남는다 */
+export function Side({ room, sessions, open, onToggle, ...p }: Omit<Props, 'room'> & { room: Room | null; sessions: ReactNode; open: boolean; onToggle: (open: boolean) => void }) {
+  const [picked, setTab] = useState<'rooms' | 'tasks' | 'git'>('rooms');
   const [diff, setDiff] = useState<{ title: string; text: string } | null>(null);
+  const todo = room?.tasks.filter((t) => t.status === 'todo').length ?? 0;
+  // 보고 있던 회의가 끝나 승인할 작업이 생기면 분담표를 보여준다
+  const before = useRef({ id: room?.id, todo });
+  useEffect(() => {
+    if (before.current.id === room?.id && todo > before.current.todo) setTab('tasks');
+    before.current = { id: room?.id, todo };
+  }, [room?.id, todo]);
+  const canTasks = !!room && (room.tasks.length > 0 || !!p.project);
+  const tab = (picked === 'tasks' && !canTasks) || (picked === 'git' && !p.project) ? 'rooms' : picked;
+  const button = (id: typeof tab, icon: LucideIcon, label: string, count?: number) =>
+    <Btn icon={icon} role="tab" aria-selected={open && tab === id} label={label} count={count || undefined} onClick={() => { setTab(id); if (!open) onToggle(true); }} />;
   return (
-    <aside className="tasks">
+    <aside className={open ? 'tasks' : 'tasks shut'} aria-label="대화와 작업">
       <div className="tabs" role="tablist">
-        <Btn icon={ListChecks} role="tab" aria-selected={tab === 'tasks'} label="분담표" onClick={() => setTab('tasks')} />
-        {p.project && <Btn icon={GitBranch} role="tab" aria-selected={tab === 'git'} label="Git" onClick={() => setTab('git')} />}
+        {button('rooms', MessagesSquare, '대화 목록')}
+        {canTasks && button('tasks', ListChecks, '분담표', todo)}
+        {p.project && button('git', GitBranch, 'Git')}
+        <span className="grow" />
+        <Btn icon={open ? PanelRightClose : PanelRightOpen} aria-expanded={open} label={open ? '오른쪽 칸 접기' : '오른쪽 칸 펼치기'} onClick={() => onToggle(!open)} />
       </div>
-      {tab === 'git' && p.project ? <Git key={p.project.id} project={p.project} attempt={p.attempt} /> : <Tasks {...p} onDiff={setDiff} />}
+      {open && (tab === 'git' && p.project ? <Git key={p.project.id} project={p.project} attempt={p.attempt} /> : tab === 'tasks' && room ? <Tasks key={room.id} room={room} {...p} onDiff={setDiff} /> : sessions)}
       {diff && <Diff {...diff} onClose={() => setDiff(null)} />}
     </aside>
   );

@@ -1,10 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AgentId, AgentInfo, AgentLimit, AgentSetting, Answer, AppEvent, AppState, GitStatus, Group, Phase, Project, Request, Room, SshServer, Task, TerminalInfo, Upload, VoiceStatus } from '../core/types';
+import type { AgentId, AgentInfo, AgentLimit, AgentSetting, AgentUpdate, Answer, AppEvent, AppState, GitStatus, Group, Phase, Project, Request, Room, SshServer, Task, TerminalInfo, Upload, VoiceStatus } from '../core/types';
 
 const api = {
   state: (): Promise<AppState> => ipcRenderer.invoke('state'),
   addProject: (): Promise<Project | null> => ipcRenderer.invoke('project:add'),
-  setProject: (id: string, p: { groupId?: string | null; collapsed?: boolean }): Promise<void> => ipcRenderer.invoke('project:set', id, p),
+  setProject: (id: string, p: { groupId?: string | null }): Promise<void> => ipcRenderer.invoke('project:set', id, p),
   moveItem: (id: string, target: string | null, after: boolean): Promise<void> => ipcRenderer.invoke('item:move', id, target, after),
   removeProject: (id: string): Promise<void> => ipcRenderer.invoke('project:remove', id),
   addGroup: (projectId?: string): Promise<Group> => ipcRenderer.invoke('group:add', projectId),
@@ -36,10 +36,12 @@ const api = {
   answer: (id: string, a: Answer): Promise<void> => ipcRenderer.invoke('answer', id, a),
   agents: (again = false): Promise<AgentInfo[]> => ipcRenderer.invoke('agents', again),
   setAgent: (agent: AgentId, s: AgentSetting): Promise<void> => ipcRenderer.invoke('agent:set', agent, s),
-  setPrefs: (p: Partial<Pick<AppState, 'chatWith' | 'theme' | 'looseCollapsed' | 'suggest'>>): Promise<void> => ipcRenderer.invoke('prefs', p),
+  setPrefs: (p: Partial<Pick<AppState, 'chatWith' | 'theme' | 'panel' | 'suggest'>>): Promise<void> => ipcRenderer.invoke('prefs', p),
   apiModels: (url: string, key: string): Promise<string[]> => ipcRenderer.invoke('custom:models', url, key),
   addAgent: (a: { name: string; url: string; key: string; model: string }): Promise<void> => ipcRenderer.invoke('custom:add', a),
   removeAgent: (id: AgentId): Promise<void> => ipcRenderer.invoke('custom:remove', id),
+  updates: (): Promise<AgentUpdate[]> => ipcRenderer.invoke('updates'),
+  updateAgent: (agent: AgentId): Promise<void> => ipcRenderer.invoke('agent:update', agent),
   login: (agent: AgentId): Promise<void> => ipcRenderer.invoke('agent:login', agent),
   addServer: (s: Omit<SshServer, 'id'>): Promise<void> => ipcRenderer.invoke('ssh:add', s),
   pickKey: (): Promise<string | null> => ipcRenderer.invoke('ssh:key'),

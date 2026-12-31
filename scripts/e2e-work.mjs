@@ -41,7 +41,8 @@ try {
   log('연결 해제 뒤 목록:', await page.locator('.limit strong').allInnerTexts());
   await page.locator('dialog section').nth(2).getByRole('button', { name: '연결', exact: true }).click();
   await page.getByRole('button', { name: '닫기' }).click();
-  await page.locator('.room-open').click();
+  await page.locator('nav .fold').first().click(); // 최근 대화가 열린다
+  await page.getByRole('tab', { name: '분담표' }).click();
   await page.getByRole('button', { name: /승인하고/ }).click();
   let seen = 0;
   while (Date.now() - t0 < 270_000) {

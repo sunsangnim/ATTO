@@ -1,17 +1,18 @@
-import { ArrowUp, Check, CheckCheck, CircleHelp, FileText, Folder, FolderPlus, FoldVertical, Gavel, Globe, Layers, Lightbulb, MessageCircle, Moon, Plus, RefreshCw, Server, Settings as Gear, Square, SquarePen, SquareTerminal, Sun, Swords, Trash2, UserCog, Users, X, type LucideIcon } from 'lucide-react';
+import { ArrowUp, Check, CheckCheck, CircleHelp, FileText, Folder, FolderPlus, FoldVertical, Gavel, Globe, Layers, Lightbulb, MessageCircle, Moon, Plus, RefreshCw, Server, Settings as Gear, Square, SquarePen, SquareTerminal, Sun, Swords, UserCog, Users, X, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Markdown from 'react-markdown';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkGfm from 'remark-gfm';
 import { SUMMARIZE_AT, talkSize } from '../core/context';
-import { AGENTS, AGENT_NAME, BUILTIN, registerAgents, type AgentId, type AgentLimit, type AppState, type Attachment, type Message, type Phase, type Request, type Room, type RoomSummary, type Upload } from '../core/types';
+import { AGENTS, AGENT_NAME, BUILTIN, registerAgents, type AgentId, type AgentLimit, type AgentUpdate, type AppState, type Attachment, type Message, type Phase, type Project, type Request, type Room, type Upload } from '../core/types';
 import { Btn, Mark } from './Btn';
 import { Avatar, mediaUrl } from './Avatar';
 import { greeting } from './greeting';
 import icon from '../../build/icon.png';
 import { FolderPicker } from './FolderPicker';
 import { Mic } from './Mic';
-import { Nav } from './Nav';
+import { Badge, Nav } from './Nav';
+import { Dot, Sessions } from './Sessions';
 import { Picker } from './Picker';
 import { AppSkeleton, LimitBars, LimitRows } from './Skeleton';
 import { Side } from './Side';
@@ -38,6 +39,9 @@ export function App() {
   const [settings, setSettings] = useState(false);
   const [terminal, setTerminal] = useState(false);
   const { infos, checking, refresh, reload } = useAgents();
+  const [updates, setUpdates] = useState<AgentUpdate[]>([]);
+  const checkUpdates = useCallback(() => window.api.updates().then(setUpdates, () => {}), []);
+  useEffect(() => { void checkUpdates(); const t = setInterval(checkUpdates, 6 * 60 * 60_000); return () => clearInterval(t); }, [checkUpdates]);
   const [hello, setHello] = useState(() => greeting());
   const [home, setHome] = useState<string | null>(null);
   const [hints, setHints] = useState<Record<string, string>>({});
@@ -88,28 +92,33 @@ export function App() {
   if (!state) return <AppSkeleton />;
   const agents = AGENTS.filter((a) => state.agents[a]?.enabled && infos.find((i) => i.agent === a)?.loggedIn);
   const picker = (meeting: boolean) => <Picker state={state} infos={infos} agents={agents} checking={checking} meeting={meeting} refresh={refresh} onSettings={() => setSettings(true)} attempt={attempt} />;
-  const project = state.projects.find((p) => p.id === room?.projectId);
+  const project = state.projects.find((p) => p.id === (room ? room.projectId : home));
+  /** 왼쪽에서 고른 프로젝트. 대화를 보고 있으면 그 대화의 프로젝트다 */
+  const here = room ? room.projectId : home;
+  const status = (id: string) => ({ running: !!busy[id]?.running, waiting: requests.some((q) => q.roomId === id) });
   const now = (room && busy[room.id]) || IDLE;
   return (
     <div className="app">
       <aside className="side">
         <div className="side-top">
-          <Btn icon={SquarePen} label="새 대화" onClick={() => goHome(home)} />
+          <Btn icon={SquarePen} label="새 대화" onClick={() => goHome(here)} />
           <span className="grow" />
           <Btn icon={Layers} label="그룹 만들기" hint="프로젝트를 끌어다 넣어요" onClick={() => attempt(async () => setNaming((await window.api.addGroup()).id))} />
           <Btn icon={FolderPlus} label="프로젝트 추가" onClick={() => attempt(async () => { const p = await window.api.addProject(); if (p) goHome(p.id); })} />
         </div>
-        <Nav state={state} naming={naming} setNaming={setNaming} attempt={attempt} onNew={goHome} home={room ? undefined : home}
+        <Nav state={state} naming={naming} setNaming={setNaming} attempt={attempt} onNew={goHome} home={here}
           onOpen={(id) => { const last = state.rooms.find((r) => r.projectId === id); if (last) void open(last.id); else goHome(id); }}
-          alive={(r) => <Dot key={r.id} running={!!busy[r.id]?.running} waiting={requests.some((q) => q.roomId === r.id)} />}
+          alive={(r) => <Dot key={r.id} {...status(r.id)} />}
           onRemoved={(id) => { if (room?.projectId === id || (!room && home === id)) goHome(null); else if (home === id) setHome(null); }}
-          renderRoom={(r) => <RoomItem key={r.id} room={r} active={r.id === room?.id} running={!!busy[r.id]?.running} waiting={requests.some((q) => q.roomId === r.id)} onOpen={() => open(r.id)} onDelete={() => remove(r.id)} />} />
-        <Limits agents={agents} expected={AGENTS.filter((a) => state.agents[a]?.enabled).length} checking={checking} avatars={state.avatars} onSettings={() => setSettings(true)} onError={setError} />
+        />
+        <Limits agents={agents} expected={AGENTS.filter((a) => state.agents[a]?.enabled).length} checking={checking} avatars={state.avatars} updates={updates.filter((u) => u.available && state.agents[u.agent]?.enabled).length} onSettings={() => setSettings(true)} onError={setError} />
       </aside>
 
       <main>
         {error && <div className="error" role="alert">{error}<Btn icon={X} size={15} label="오류 닫기" onClick={() => setError('')} /></div>}
         {!room ? (
+          <>
+          {project && <header className="room-head"><Crumb project={project} title="새 대화" /></header>}
           <div className="home">
             <div className="hello">
               <p className="brand"><img src={icon} alt="" />ATTO</p>
@@ -121,11 +130,12 @@ export function App() {
               {state.rooms.slice(0, 4).map((r) => <button key={r.id} onClick={() => open(r.id)}>{r.projectId ? <Folder size={17} aria-hidden /> : <MessageCircle size={17} aria-hidden />}<span>{r.title}</span></button>)}
             </div>
           </div>
+          </>
         ) : (
           <>
             <header className="room-head">
               <div className="stack">{agents.map((a) => <Avatar key={a} who={a} src={state.avatars[a]} size={30} />)}</div>
-              <div className="grow"><strong>{room.title}</strong>{project && <small>{project.path}</small>}</div>
+              <Crumb project={project} title={room.title} onProject={() => goHome(here)} />
               {now.running && now.phase && <Mark icon={PHASE_ICON[now.phase]} label={PHASE[now.phase]} className="phase" size={18} />}
               <Btn icon={Globe} aria-pressed={!!room.chrome} label={`크롬 ${room.chrome ? '켜짐' : '꺼짐'}`} hint="AI가 앱 전용 크롬으로 웹 화면을 봐요. 새 사이트는 매번 물어봐요" onClick={() => attempt(() => window.api.setChrome(room.id, !room.chrome))} />
               <Btn icon={SquareTerminal} aria-pressed={terminal} label="터미널" onClick={() => setTerminal(!terminal)} />
@@ -141,21 +151,20 @@ export function App() {
         <Terminals projectId={project?.id ?? null} visible={terminal && !!room} onClose={() => setTerminal(false)} attempt={attempt} />
       </main>
 
-      {room && (room.tasks.length > 0 || project) && <Side key={`s${room.id}`} room={room} project={project} agents={agents} avatars={state.avatars} attempt={attempt} />}
-      {settings && <Settings state={state} infos={infos} checking={checking} refresh={refresh} reload={reload} onClose={() => setSettings(false)} />}
+      <Side room={room} project={project} agents={agents} avatars={state.avatars} attempt={attempt} open={state.panel} onToggle={(panel) => attempt(() => window.api.setPrefs({ panel }))}
+        sessions={<Sessions key={here ?? 'none'} name={project?.name ?? '대화'} rooms={state.rooms.filter((r) => r.projectId === here)} active={room?.id} status={status} onOpen={open} onNew={() => goHome(here)} onDelete={remove} />} />
+      {settings && <Settings state={state} infos={infos} updates={updates} checking={checking} refresh={async () => { await Promise.all([refresh(), checkUpdates()]); }} reload={reload} onClose={() => setSettings(false)} />}
       {zoom && <div className="zoom" role="dialog" aria-label={zoom.name} onClick={() => setZoom(null)}><img src={mediaUrl(zoom.path)} alt={zoom.name} /></div>}
     </div>
   );
 }
 
-const Dot = ({ running, waiting }: { running: boolean; waiting: boolean }) => (running || waiting) && <i className={waiting ? 'dot ask' : 'dot'} title={waiting ? '답을 기다려요' : '회의 중'} />;
-
-function RoomItem({ room, active, running, waiting, onOpen, onDelete }: { room: RoomSummary; active: boolean; running: boolean; waiting: boolean; onOpen: () => void; onDelete: () => void }) {
-  const [sure, setSure] = useState(false);
+/** 프로젝트 / 대화 제목. 프로젝트를 누르면 그 프로젝트에서 새로 쓴다 */
+function Crumb({ project, title, onProject }: { project?: Project; title: string; onProject?: () => void }) {
+  const name = <><Badge name={project?.name} /><span>{project?.name ?? '대화'}</span></>;
   return (
-    <div className={`room ${active ? 'active' : ''}`} onMouseLeave={() => setSure(false)}>
-      <button className="room-open" onClick={onOpen}><Dot running={running} waiting={waiting} />{room.title}</button>
-      {!running && <Btn icon={sure ? Trash2 : X} size={14} className={`room-del ${sure ? 'sure' : ''}`} label={sure ? '한 번 더 누르면 삭제' : '대화 삭제'} onClick={() => (sure ? onDelete() : setSure(true))} />}
+    <div className="crumb grow" role="group" aria-label="경로" title={project?.path}>
+      {onProject ? <button type="button" aria-label={`${project?.name ?? '대화'} 첫 화면으로`} onClick={onProject}>{name}</button> : <span className="at">{name}</span>}<i aria-hidden>/</i><strong>{title}</strong>
     </div>
   );
 }
@@ -333,7 +342,7 @@ function useDark() {
   return useSyncExternalStore((fn) => { DARK.addEventListener('change', fn); return () => DARK.removeEventListener('change', fn); }, () => DARK.matches);
 }
 
-function Limits({ agents, expected, checking, avatars, onSettings, onError }: { agents: AgentId[]; expected: number; checking: boolean; avatars: Avatars; onSettings: () => void; onError: (e: string) => void }) {
+function Limits({ agents, expected, checking, avatars, updates, onSettings, onError }: { agents: AgentId[]; expected: number; checking: boolean; avatars: Avatars; updates: number; onSettings: () => void; onError: (e: string) => void }) {
   const dark = useDark();
   const [limits, setLimits] = useState<Partial<Record<AgentId, AgentLimit>>>({});
   const list = agents.join();
@@ -355,7 +364,7 @@ function Limits({ agents, expected, checking, avatars, onSettings, onError }: { 
           </div>
         </div>
       ))}
-      <div className="foot"><Btn icon={Gear} label="설정" hint="AI 연결, 모델, 서버" onClick={onSettings} /><Btn icon={dark ? Sun : Moon} label={dark ? '밝은 화면으로' : '어두운 화면으로'} onClick={() => window.api.setPrefs({ theme: dark ? 'light' : 'dark' }).catch((e) => onError(errorText(e)))} /><span className="grow" /><Btn icon={RefreshCw} size={16} label="한도 새로고침" onClick={refresh} /></div>
+      <div className="foot"><Btn icon={Gear} className={updates ? 'news' : ''} label="설정" hint={updates ? `업데이트할 AI ${updates}개` : 'AI 연결, 모델, 서버'} onClick={onSettings} /><Btn icon={dark ? Sun : Moon} label={dark ? '밝은 화면으로' : '어두운 화면으로'} onClick={() => window.api.setPrefs({ theme: dark ? 'light' : 'dark' }).catch((e) => onError(errorText(e)))} /><span className="grow" /><Btn icon={RefreshCw} size={16} label="한도 새로고침" onClick={refresh} /></div>
     </div>
   );
 }

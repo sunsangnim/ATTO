@@ -22,7 +22,7 @@ const shot = (n) => page.screenshot({ path: join(root, n) });
 const screen = () => page.locator('.screen:not([hidden]) .xterm-rows').innerText();
 const until = async (what, fn, ms = 15_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return log('확인:', what); await page.waitForTimeout(150); } throw new Error(what + ' 시간 초과'); };
 try {
-  await page.locator('.room-open').click();
+  await page.locator('nav .fold').first().click(); // 최근 대화가 열린다
   await page.getByRole('button', { name: '터미널', exact: true }).click();
   await until('PowerShell 시작', async () => /한글 폴더>/.test(await screen()));
   await page.keyboard.type('echo ("p"+(40+2))'); await page.keyboard.press('Enter');
@@ -32,7 +32,7 @@ try {
   await page.keyboard.type('echo b$((40+3))'); await page.keyboard.press('Enter');
   await until('Bash 명령', async () => /b43/.test(await screen()));
   await shot('1-terminal.png');
-  await page.getByRole('button', { name: '접기' }).click();
+  await page.getByRole('button', { name: '접기', exact: true }).click();
   await page.getByRole('button', { name: /^크롬 (켜짐|꺼짐)/ }).click();
   await page.getByRole('button', { name: '대화', exact: true }).click();
   await page.locator('textarea').first().fill(`${url} 을 browser_open으로 열고 "과일 보기"를 누른 뒤, 화면을 캡처하고 나온 과일과 가격을 한 줄로 말해 줘.`);

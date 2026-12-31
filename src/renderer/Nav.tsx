@@ -11,10 +11,13 @@ const hue = (name: string) => [...name].reduce((n, c) => (n * 31 + c.codePointAt
 /** 마우스가 아래쪽 절반에 있으면 뒤에 놓는다 */
 const below = (e: DragEvent) => { const r = e.currentTarget.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
 
-/** 그룹, 프로젝트, 대화방 목록 */
-export function Nav({ state, naming, setNaming, alive, renderRoom, home, onOpen, onNew, onRemoved, attempt }: {
+/** 프로젝트 머리글자. 이름이 없으면 폴더 없는 대화다 */
+export const Badge = ({ name }: { name?: string }) => <span className="badge">{name ? <span className="initial" style={{ '--hue': hue(name) } as CSSProperties} aria-hidden>{[...name][0]?.toUpperCase()}</span> : <MessagesSquare size={15} aria-hidden />}</span>;
+
+/** 그룹과 프로젝트 목록. 대화는 오른쪽 칸에 나온다 */
+export function Nav({ state, naming, setNaming, alive, home, onOpen, onNew, onRemoved, attempt }: {
   state: AppState; naming: string | null; setNaming: (id: string | null) => void; alive: (r: RoomSummary) => ReactNode;
-  renderRoom: (r: RoomSummary) => ReactNode; /** 첫 화면에서 고른 프로젝트. 대화방을 보고 있으면 undefined */ home: string | null | undefined; /** 최근 대화를 열고, 없으면 새로 쓴다 */ onOpen: (projectId: string | null) => void; onNew: (projectId: string | null) => void; onRemoved: (projectId: string) => void; attempt: Attempt;
+  /** 보고 있는 대화나 첫 화면의 프로젝트 */ home: string | null; /** 최근 대화를 열고, 없으면 새로 쓴다 */ onOpen: (projectId: string | null) => void; onNew: (projectId: string | null) => void; onRemoved: (projectId: string) => void; attempt: Attempt;
 }) {
   const [menu, setMenu] = useState<{ project: Project; top: number; left: number } | null>(null);
   const [over, setOver] = useState<string | null>(null);
@@ -26,11 +29,11 @@ export function Nav({ state, naming, setNaming, alive, renderRoom, home, onOpen,
   /** 위아래 키는 포커스를, Alt와 함께 누르면 순서를 옮긴다 */
   const onKeyDown = (e: KeyboardEvent) => {
     const from = e.target as HTMLElement;
-    if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || !from.matches('.fold, .room-open')) return;
+    if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || !from.matches('.fold')) return;
     e.preventDefault();
     const step = e.key === 'ArrowDown' ? 1 : -1;
     if (!e.altKey) {
-      const all = [...root.current!.querySelectorAll<HTMLElement>('.fold, .room-open')];
+      const all = [...root.current!.querySelectorAll<HTMLElement>('.fold')];
       all[all.indexOf(from) + step]?.focus();
       return;
     }
@@ -70,25 +73,18 @@ export function Nav({ state, naming, setNaming, alive, renderRoom, home, onOpen,
 
   const section = (p: Project | null) => {
     const rooms = state.rooms.filter((r) => r.projectId === (p?.id ?? null));
-    const closed = p ? !!p.collapsed : state.looseCollapsed;
     const name = p?.name ?? '폴더 없는 대화';
-    const Arrow = closed ? ChevronRight : ChevronDown;
-    const fold = (to: boolean) => attempt(() => (p ? api.setProject(p.id, { collapsed: to }) : api.setPrefs({ looseCollapsed: to })));
     return (
       <section key={p?.id ?? 'none'} className={p ? line(p.id) : ''} {...(p ? spot(p.groupId ? [DRAG] : [DRAG, DRAG_GROUP], p.id, half) : {})}>
         <header title={p ? `${p.path}\n끌거나 Alt+↑↓로 옮겨요` : name} draggable={!!p} onDragStart={(e) => { e.dataTransfer.setData(DRAG, p!.id); e.dataTransfer.effectAllowed = 'move'; }} onDragEnd={() => setOver(null)}
           onContextMenu={(e) => { if (p) { e.preventDefault(); setMenu({ project: p, top: e.clientY, left: e.clientX }); } }}>
-          <button type="button" className="toggle" aria-expanded={!closed} aria-label={`${name} ${closed ? '펼치기' : '접기'}`} title={closed ? '펼치기' : '접기'} onClick={() => fold(!closed)}>
-            {p ? <span className="initial" style={{ '--hue': hue(p.name) } as CSSProperties} aria-hidden>{[...p.name][0]?.toUpperCase()}</span> : <MessagesSquare size={15} aria-hidden />}<Arrow size={15} className="arrow" aria-hidden />
-          </button>
-          <button type="button" className="fold" data-id={p?.id} aria-label={name} aria-current={home !== undefined && home === (p?.id ?? null) ? 'page' : undefined} onClick={() => onOpen(p?.id ?? null)}
-            onKeyDown={(e) => { if ((e.key === 'ArrowLeft' && !closed) || (e.key === 'ArrowRight' && closed)) { e.preventDefault(); void fold(!closed); } }}>
-            <span>{p?.name ?? '대화'}</span>{closed && rooms.length > 0 && <small>{rooms.length}</small>}{closed && rooms.map(alive)}
+          <Badge name={p?.name} />
+          <button type="button" className="fold" data-id={p?.id} aria-label={name} aria-current={home === (p?.id ?? null) ? 'page' : undefined} onClick={() => onOpen(p?.id ?? null)}>
+            <span>{p?.name ?? '대화'}</span>{rooms.length > 0 && <small>{rooms.length}</small>}{rooms.map(alive)}
           </button>
           {p && <Btn icon={Ellipsis} size={15} className="more" aria-haspopup="menu" label={`${name} 메뉴`} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ project: p, top: r.bottom + 4, left: r.left }); }} />}
           <Btn icon={Plus} size={15} label={`${name}에 새로 쓰기`} onClick={() => onNew(p?.id ?? null)} />
         </header>
-        {!closed && rooms.map(renderRoom)}
       </section>
     );
   };

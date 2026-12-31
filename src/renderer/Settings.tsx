@@ -1,6 +1,6 @@
-import { Brain, Cpu, Image, Info, KeyRound, Link, LogIn, Plus, RefreshCw, RotateCcw, Server, Sparkles, TriangleAlert, Unlink, X } from 'lucide-react';
+import { Brain, Cpu, Download, Image, Info, KeyRound, Link, LogIn, Plus, RefreshCw, RotateCcw, Server, Sparkles, TriangleAlert, Unlink, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { AGENTS, AGENT_NAME, BUILTIN, type AgentId, type AgentInfo, type AgentSetting, type AppState } from '../core/types';
+import { AGENTS, AGENT_NAME, BUILTIN, type AgentId, type AgentInfo, type AgentSetting, type AgentUpdate, type AppState } from '../core/types';
 import { Avatar } from './Avatar';
 import { AddAgent } from './AddAgent';
 import { Btn, Mark } from './Btn';
@@ -35,10 +35,12 @@ function ModelInput({ models, value, onPick }: { models: string[]; value: string
 export const EFFORT: Record<string, string> = { low: '낮음', medium: '보통', high: '높음', xhigh: '매우 높음', max: '최대', ultra: '울트라', persistent: '지속' };
 const EMPTY = { name: '', target: '', port: '22', keyPath: '' };
 
-export function Settings({ state, infos, checking, refresh, reload, onClose }: { state: AppState; infos: AgentInfo[]; checking: boolean; refresh: () => Promise<void>; reload: () => Promise<void>; onClose: () => void }) {
+export function Settings({ state, infos, updates, checking, refresh, reload, onClose }: { state: AppState; infos: AgentInfo[]; updates: AgentUpdate[]; checking: boolean; refresh: () => Promise<void>; reload: () => Promise<void>; onClose: () => void }) {
   const [error, setError] = useState('');
   const [server, setServer] = useState(EMPTY);
   const [testing, setTesting] = useState(false);
+  const [updating, setUpdating] = useState<AgentId | null>(null);
+  const update = async (agent: AgentId) => { setUpdating(agent); await attempt(async () => { await window.api.updateAgent(agent); await refresh(); }); setUpdating(null); };
   const [target, setTarget] = useState<AgentId | 'user'>('user');
   const picker = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDialogElement>(null);
@@ -60,6 +62,7 @@ export function Settings({ state, infos, checking, refresh, reload, onClose }: {
       {!infos.length && checking && <SettingsRows count={AGENTS.length} />}
       {infos.filter((i) => state.agents[i.agent]).map((i) => {
         const own = !BUILTIN.includes(i.agent);
+        const up = updates.find((u) => u.agent === i.agent);
         const s = state.agents[i.agent];
         const set = (p: Partial<AgentSetting>) => attempt(() => window.api.setAgent(i.agent, { ...s, ...p }));
         const model = i.models.find((m) => m.id === s.model);
@@ -71,7 +74,8 @@ export function Settings({ state, infos, checking, refresh, reload, onClose }: {
           <section key={i.agent} className={connected ? '' : 'off'}>
             <div className="row">
               {photo(i.agent)}
-              <strong className="grow">{AGENT_NAME[i.agent]} {!i.installed && <Mark icon={TriangleAlert} className="warn" label="CLI가 설치돼 있지 않아요" />}{i.error && <Mark icon={TriangleAlert} className="warn" label={i.error} />} {own && <small>{state.custom.find((c) => c.id === i.agent)?.url}</small>}</strong>
+              <strong className="grow">{AGENT_NAME[i.agent]} {!i.installed && <Mark icon={TriangleAlert} className="warn" label="CLI가 설치돼 있지 않아요" />}{i.error && <Mark icon={TriangleAlert} className="warn" label={i.error} />} {up?.current && <small>{up.current}</small>}{own && <small>{state.custom.find((c) => c.id === i.agent)?.url}</small>}</strong>
+              {up?.available && <Btn icon={updating === i.agent ? RefreshCw : Download} className={`update ${updating === i.agent ? 'spin' : ''}`} disabled={!!updating} label={updating === i.agent ? `${AGENT_NAME[i.agent]} 업데이트 중` : `${AGENT_NAME[i.agent]} ${up.latest}로 업데이트`} hint="이 컴퓨터의 터미널과 오르카에서도 새 버전을 써요" onClick={() => update(i.agent)}>{up.latest}</Btn>}
               {!own && i.installed && !i.loggedIn && <Btn icon={LogIn} className="primary" label="로그인 창 열기" onClick={() => attempt(() => window.api.login(i.agent))} />}
               {i.loggedIn && (s.enabled ? <Btn icon={Unlink} className="danger" label="연결 해제" title="연결 해제 · 이 앱에서만 빠져요. 오르카나 터미널의 로그인은 그대로예요" onClick={() => set({ enabled: false })} /> : <Btn icon={Link} className="primary" label="연결" onClick={() => set({ enabled: true })} />)}
               {own && <Btn icon={X} className="danger" size={16} label={`${AGENT_NAME[i.agent]} 빼기`} hint="저장한 키를 지워요. 지난 대화는 남아요" onClick={() => attempt(async () => { await window.api.removeAgent(i.agent); await reload(); })} />}

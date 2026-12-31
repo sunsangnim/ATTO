@@ -48,6 +48,7 @@ export interface Task {
 export interface AgentSetting { enabled: boolean; model: string; effort: string }
 export interface ModelOption { id: string; name: string; efforts: string[] }
 export interface AgentInfo { agent: AgentId; /** 연결하지 못한 이유 */ error?: string; installed: boolean; loggedIn: boolean; models: ModelOption[]; efforts: string[]; /** 고르지 않았을 때 CLI가 쓰는 모델 이름과 추론 강도. 모르면 빈 문자열 */ base: { model: string; effort: string } }
+export interface AgentUpdate { agent: AgentId; current: string; latest: string; available: boolean }
 export interface SshServer { id: string; name: string; target: string; port: number; keyPath: string }
 /** 사용자의 답을 기다리는 요청 */
 export interface Request {
@@ -66,7 +67,6 @@ export interface Project {
   name: string;
   path: string;
   groupId?: string;
-  collapsed?: boolean;
   /** 목록에서 뺀 프로젝트. 같은 폴더를 다시 추가하면 대화와 함께 돌아온다 */
   hidden?: boolean;
 }
@@ -93,8 +93,8 @@ export interface AppState {
   groups: Group[];
   /** 맨 바깥 목록의 순서. 그룹과, 그룹에 없는 프로젝트의 id */
   top: string[];
-  /** 폴더 없는 대화를 접었는지 */
-  looseCollapsed: boolean;
+  /** 오른쪽 칸(대화 목록, 분담표, Git)을 펼쳤는지 */
+  panel: boolean;
   rooms: RoomSummary[];
   avatars: Partial<Record<AgentId | 'user', string>>;
   agents: Record<AgentId, AgentSetting>;

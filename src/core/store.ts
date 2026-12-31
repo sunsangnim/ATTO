@@ -22,7 +22,7 @@ export class Store {
   private projects: Project[] = [];
   private groups: Group[] = [];
   private top: string[] = [];
-  looseCollapsed = false;
+  panel = true;
   private avatars: AppState['avatars'] = {};
   agents: Record<AgentId, AgentSetting>;
   custom: SavedAgent[];
@@ -39,7 +39,7 @@ export class Store {
     this.groups = settings?.groups ?? [];
     this.top = settings?.top ?? [];
     this.sortTop();
-    this.looseCollapsed = !!settings?.looseCollapsed;
+    this.panel = settings?.panel ?? true;
     this.avatars = settings?.avatars ?? {};
     this.servers = settings?.servers ?? [];
     this.chatWith = settings?.chatWith ?? 'claude';
@@ -78,13 +78,13 @@ export class Store {
 
   saveSettings() {
     this.sortTop();
-    this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, top: this.top, looseCollapsed: this.looseCollapsed, avatars: this.avatars, agents: this.agents, custom: this.custom, servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest });
+    this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, top: this.top, panel: this.panel, avatars: this.avatars, agents: this.agents, custom: this.custom, servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest });
   }
 
   state(): AppState {
     const projects = this.projects.filter((p) => !p.hidden);
     const rooms = [...this.rooms.values()].filter((r) => !this.project(r.projectId)?.hidden).map(({ messages: _m, tasks: _t, chrome: _c, summary: _s, ...r }) => r).sort((a, b) => b.updatedAt - a.updatedAt);
-    return { projects, groups: this.groups, top: this.top.filter((id) => !this.project(id)?.hidden), looseCollapsed: this.looseCollapsed, rooms, avatars: this.avatars, agents: this.agents, custom: this.custom.map(({ key: _k, ...c }) => c), servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest };
+    return { projects, groups: this.groups, top: this.top.filter((id) => !this.project(id)?.hidden), panel: this.panel, rooms, avatars: this.avatars, agents: this.agents, custom: this.custom.map(({ key: _k, ...c }) => c), servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest };
   }
 
   /** 뺐던 이름을 다시 추가하면 지난 대화와 이어진다 */
@@ -134,7 +134,7 @@ export class Store {
     return p;
   }
 
-  setProject(id: string, p: { groupId?: string | null; collapsed?: boolean }) {
+  setProject(id: string, p: { groupId?: string | null }) {
     const project = this.known(id);
     if (p.groupId !== undefined && p.groupId !== (project.groupId ?? null)) {
       if (p.groupId === null) {
@@ -147,7 +147,6 @@ export class Store {
         this.projects = [...this.projects.filter((x) => x !== project), project];
       }
     }
-    if (p.collapsed !== undefined) project.collapsed = !!p.collapsed;
     this.saveSettings();
   }
 
@@ -210,13 +209,11 @@ export class Store {
     this.saveSettings();
   }
 
-  /** 새로 쓴 대화가 보이게 접힌 곳을 편다 */
+  /** 새로 쓴 프로젝트가 보이게 접힌 그룹을 편다 */
   private reveal(projectId: string | null) {
-    const p = this.project(projectId);
-    const g = this.groups.find((x) => x.id === p?.groupId);
-    if (p ? !p.collapsed && !g?.collapsed : !this.looseCollapsed) return;
-    if (p) p.collapsed = false; else this.looseCollapsed = false;
-    if (g) g.collapsed = false;
+    const g = this.groups.find((x) => x.id === this.project(projectId)?.groupId);
+    if (!g?.collapsed) return;
+    g.collapsed = false;
     this.saveSettings();
   }
 
