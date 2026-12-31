@@ -1,0 +1,281 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { app, BrowserWindow, dialog, ipcMain, net, Notification, protocol, screen, shell } from 'electron';
+import { ask } from '../core/agents';
+import { readLimit } from '../core/limits';
+import * as git from '../core/git';
+import { agentInfo, openLogin } from '../core/info';
+import { chat, meeting } from '../core/meeting';
+import { Store } from '../core/store';
+import { openTools, sshArgs, sshRun, type Gate } from '../core/tools';
+import { AGENTS, AGENT_NAME, type AgentId, type AgentInfo, type AgentSetting, type Answer, type AppEvent, type Attachment, type Phase, type Request, type Room, type SshServer, type Task, type Upload } from '../core/types';
+import { Worker } from '../core/work';
+
+if (process.env.AI_MEETING_DATA) app.setPath('userData', process.env.AI_MEETING_DATA);
+protocol.registerSchemesAsPrivileged([{ scheme: 'media', privileges: { standard: true, secure: true } }]);
+
+let win: BrowserWindow | null = null;
+let store: Store;
+interface Running { abort: AbortController; typing: AgentId[]; phase: Phase | null }
+const running = new Map<string, Running>();
+
+const emit = (e: AppEvent) => { if (win && !win.isDestroyed()) win.webContents.send('event', e); };
+const emitState = () => emit({ type: 'state', state: store.state() });
+
+function notify(title: string, body: string) {
+  if (win?.isFocused() || !Notification.isSupported()) return;
+  const n = new Notification({ title, body });
+  n.on('click', () => { win?.show(); win?.focus(); });
+  n.show();
+}
+
+// ---- 연결된 AI ----
+let infos: Promise<AgentInfo[]>;
+let known: AgentInfo[] = [];
+const refreshInfo = () => (infos = Promise.all(AGENTS.map((a) => agentInfo(a, join(store.root, 'empty')))).then((r) => (known = r)));
+/** 설치, 로그인되어 있고 앱에서 연결을 끊지 않은 AI */
+const active = () => known.filter((i) => i.loggedIn && store.agents[i.agent].enabled).map((i) => i.agent);
+
+// ---- 사용자 승인과 질문 ----
+const requests = new Map<string, { request: Request; done: (a: Answer) => void }>();
+const always = new Set<string>();
+const emitRequests = () => emit({ type: 'requests', requests: [...requests.values()].map((r) => r.request) });
+/** 질문과 답, 승인한 명령을 대화에 남긴다 */
+function record(r: Omit<Request, 'id'>, a: Answer) {
+  const room = store.room(r.roomId);
+  const add = (from: AgentId | 'user' | 'system', text: string) => room.messages.push({ id: randomUUID(), from, text, at: Date.now() });
+  if (r.kind === 'question') { add(r.agent, r.text); if (a.allow) add('user', a.text ?? ''); }
+  else add('system', `${a.allow ? '허용' : '거부'} · ${AGENT_NAME[r.agent]} · ${r.kind === 'ssh' ? r.where : 'PC'}: ${r.text}`);
+  update(room);
+}
+const gate: Gate = (r, signal) => new Promise((resolve) => {
+  const key = JSON.stringify([r.roomId, r.agent, r.kind, r.where, r.text]);
+  if (r.kind !== 'question' && always.has(key)) return resolve({ allow: true });
+  if (signal?.aborted) return resolve({ allow: false, text: '중단했어요' });
+  const id = randomUUID();
+  const abort = () => done({ allow: false, text: '중단했어요' });
+  const done = (a: Answer) => {
+    if (!requests.delete(id)) return;
+    signal?.removeEventListener('abort', abort);
+    if (a.allow && a.always) always.add(key);
+    record(r, a);
+    emitRequests();
+    resolve(a);
+  };
+  requests.set(id, { request: { ...r, id }, done });
+  signal?.addEventListener('abort', abort);
+  emitRequests();
+  notify(r.kind === 'question' ? '질문이 있어요' : '승인이 필요해요', r.text.slice(0, 120));
+});
+
+async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: string; attachments: Attachment[]; signal: AbortSignal; tools: boolean; work: boolean }) {
+  const common = { prompt: o.prompt, cwd: o.cwd, attachments: o.attachments, attachmentDir: store.attachmentDir(o.room.id), signal: o.signal, setting: store.agents[agent], work: o.work };
+  if (!o.tools) return ask(agent, common);
+  const tools = await openTools({
+    roomId: o.room.id, agent, cwd: o.cwd, work: o.work, servers: store.servers, gate, signal: o.signal,
+    dir: join(store.root, 'tools'), runtime: { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } },
+  });
+  try { return await ask(agent, { ...common, tools: tools.link }); } finally { tools.close(); }
+}
+
+const update = (room: Room) => { store.saveRoom(room); emit({ type: 'room', room }); emitState(); };
+
+// ---- 작업 실행 ----
+const workers = new Map<string, Worker>();
+function worker(roomId: string): Worker {
+  const found = workers.get(roomId);
+  if (found) return found;
+  const room = store.room(roomId);
+  const project = store.project(room.projectId);
+  if (!project) throw new Error('프로젝트 폴더가 연결된 대화방에서만 실행할 수 있어요');
+  const w = new Worker({
+    room, repo: project.path, worktrees: join(store.root, 'worktrees'), agents: active, notify,
+    changed: () => update(room),
+    say: (from, text, error) => { room.messages.push({ id: randomUUID(), from, text, at: Date.now(), error }); update(room); },
+    ask: (agent, prompt, cwd, work, signal) =>
+      askAgent(agent, { room, prompt, cwd, signal, work, tools: work, attachments: room.messages.flatMap((m) => m.attachments ?? []).slice(-10) }),
+  });
+  workers.set(roomId, w);
+  return w;
+}
+
+function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' | 'chat', tools = false) {
+  const room = store.room(roomId);
+  if (!text.trim() && !uploads.length) return;
+  const attachments = store.attach(roomId, uploads);
+  if (!room.messages.length) room.title = (text.trim() || attachments[0]?.name || '새 대화').split('\n')[0].slice(0, 40);
+  room.messages.push({ id: randomUUID(), from: 'user', text, at: Date.now(), attachments });
+  const changed = () => update(room);
+  changed();
+  // 회의 중에 보낸 말은 다음 단계 프롬프트에 들어간다
+  if (running.has(roomId)) return;
+
+  const state: Running = { abort: new AbortController(), typing: [], phase: null };
+  running.set(roomId, state);
+  const project = store.project(room.projectId);
+  const busy = (typing: AgentId[], phase: Phase) => {
+    Object.assign(state, { typing, phase });
+    emit({ type: 'busy', roomId, running: true, typing, phase });
+  };
+  void (async () => {
+    try {
+      if (project && !existsSync(project.path)) throw new Error(`프로젝트 폴더가 없어요: ${project.path}`);
+      await infos;
+      const agents = active();
+      if (!agents.length) throw new Error('연결된 AI가 없어요. 설정에서 AI를 연결해 주세요');
+      const ctx = {
+        room, changed, busy, agents, tools, signal: state.abort.signal, hasProject: !!project,
+        ask: (agent: AgentId, i: { prompt: string; cwd: string; attachments: Attachment[] }) =>
+          askAgent(agent, { room, prompt: i.prompt, cwd: i.cwd, attachments: i.attachments, signal: state.abort.signal, tools, work: false }),
+        cwd: project?.path ?? join(store.root, 'empty'), attachmentDir: store.attachmentDir(roomId),
+      };
+      await (mode === 'meeting' ? meeting(ctx) : chat(ctx));
+      if (mode === 'meeting') { store.saveMinutes(room); notify('회의가 끝났어요', room.title); }
+    } catch (e) {
+      const stopped = state.abort.signal.aborted;
+      room.messages.push({ id: randomUUID(), from: 'system', at: Date.now(), text: stopped ? '회의를 멈췄어요' : (e as Error).message, error: !stopped });
+      if (!stopped) notify('회의가 멈췄어요', (e as Error).message);
+    } finally {
+      running.delete(roomId);
+      changed();
+      emit({ type: 'busy', roomId, running: false, typing: [], phase: null });
+    }
+  })();
+}
+
+function handlers() {
+  const on = (name: string, fn: (...args: any[]) => unknown) => ipcMain.handle(name, (_e, ...args) => fn(...args));
+  on('state', () => store.state());
+  on('project:add', async () => {
+    const r = await dialog.showOpenDialog(win!, { title: '프로젝트 폴더 선택', properties: ['openDirectory'] });
+    if (r.canceled) return null;
+    const project = store.addProject(r.filePaths[0]);
+    emitState();
+    return project;
+  });
+  on('room:create', (projectId: string | null) => { const room = store.createRoom(projectId); emitState(); return room; });
+  on('room:open', (id: string) => {
+    const r = running.get(id);
+    return { room: store.room(id), running: !!r, typing: r?.typing ?? [], phase: r?.phase ?? null };
+  });
+  on('room:delete', (id: string) => {
+    if (running.has(id) || workers.get(id)?.active) throw new Error('회의나 작업을 먼저 멈춰 주세요');
+    if (store.room(id).tasks.some((t) => t.worktree)) throw new Error('아직 합치거나 버리지 않은 작업이 있어요');
+    workers.delete(id);
+    store.deleteRoom(id);
+    emitState();
+  });
+  on('send', send);
+  on('stop', (id: string) => running.get(id)?.abort.abort());
+  on('requests', () => [...requests.values()].map((r) => r.request));
+  on('answer', (id: string, a: Answer) => requests.get(id)?.done(a));
+
+  on('agents', (again: boolean) => (again ? refreshInfo() : infos));
+  on('agent:set', (agent: AgentId, s: AgentSetting) => {
+    if (!AGENTS.includes(agent) || ![s.model, s.effort].every((v) => /^[\w.-]*$/.test(v) && !v.startsWith('-'))) throw new Error('잘못된 설정이에요');
+    store.agents[agent] = { enabled: !!s.enabled, model: s.model, effort: s.effort };
+    store.saveSettings();
+    emitState();
+  });
+  on('agent:login', (agent: AgentId) => { if (AGENTS.includes(agent)) openLogin(agent, join(store.root, 'empty')); });
+
+  on('ssh:add', async (s: SshServer) => {
+    if (!s.name.trim() || store.servers.some((x) => x.name === s.name)) throw new Error('다른 이름을 적어 주세요');
+    if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535) throw new Error('포트 번호를 확인해 주세요');
+    if (s.keyPath && !existsSync(s.keyPath)) throw new Error('키 파일을 찾지 못했어요');
+    const server = { id: randomUUID(), name: s.name.trim(), target: s.target.trim(), port: s.port, keyPath: s.keyPath };
+    sshArgs(server, 'true');
+    const r = await sshRun(server, 'echo ai-meeting-ok', true);
+    if (!r.text.includes('ai-meeting-ok')) throw new Error(`접속하지 못했어요. 비밀번호 없이 키로 접속되는 서버여야 해요. (${r.text.trim().slice(-200)})`);
+    store.servers.push(server);
+    store.saveSettings();
+    emitState();
+  });
+  on('ssh:key', async () => {
+    const r = await dialog.showOpenDialog(win!, { title: 'SSH 개인 키 선택', properties: ['openFile', 'showHiddenFiles'], defaultPath: join(app.getPath('home'), '.ssh') });
+    return r.canceled ? null : r.filePaths[0];
+  });
+  on('ssh:remove', (id: string) => { store.servers = store.servers.filter((s) => s.id !== id); store.saveSettings(); emitState(); });
+
+  on('task:edit', (roomId: string, id: string, p: Pick<Task, 'title' | 'detail' | 'assignee' | 'dependsOn'>) => {
+    const room = store.room(roomId);
+    const t = room.tasks.find((x) => x.id === id);
+    if (t?.status !== 'todo') throw new Error('승인 전 작업만 고칠 수 있어요');
+    Object.assign(t, { title: p.title, detail: p.detail, assignee: p.assignee, dependsOn: p.dependsOn.filter((d) => d !== id && room.tasks.some((x) => x.id === d)) });
+    update(room);
+  });
+  on('task:remove', (roomId: string, id: string) => {
+    const room = store.room(roomId);
+    if (room.tasks.find((x) => x.id === id)?.status !== 'todo') throw new Error('승인 전 작업만 뺄 수 있어요');
+    room.tasks = room.tasks.filter((x) => x.id !== id);
+    for (const t of room.tasks) t.dependsOn = t.dependsOn.filter((d) => d !== id);
+    update(room);
+  });
+  on('task:approve', async (roomId: string) => { await infos; await worker(roomId).approve(); });
+  on('task:stop', (roomId: string, id: string) => worker(roomId).stop(id));
+  on('task:handoff', (roomId: string, id: string, to: AgentId, note: string) => worker(roomId).handoff(id, to, note));
+  on('task:merge', (roomId: string, id: string) => worker(roomId).merge(id));
+  on('task:discard', (roomId: string, id: string) => worker(roomId).discard(id));
+  on('task:diff', (roomId: string, id: string) => {
+    const t = worker(roomId).task(id);
+    if (!t.worktree || !t.base) throw new Error('아직 바뀐 내용이 없어요');
+    return git.diff(t.worktree, t.base);
+  });
+
+  const repo = (projectId: string) => {
+    const p = store.project(projectId);
+    if (!p) throw new Error('프로젝트를 찾을 수 없어요');
+    return p.path;
+  };
+  on('git:status', (p: string) => git.status(repo(p)));
+  on('git:init', (p: string) => git.init(repo(p)));
+  on('git:commit', (p: string, paths: string[], message: string) => git.commit(repo(p), paths, message));
+  on('git:push', (p: string) => git.push(repo(p)));
+  on('git:pull', (p: string) => git.pull(repo(p)));
+  on('git:connect', (p: string, url: string) => git.connect(repo(p), url.trim()));
+  on('git:create', (p: string, name: string, isPublic: boolean) => git.createGithub(repo(p), name.trim(), isPublic));
+
+  on('limit', (agent: AgentId) => { if (AGENTS.includes(agent)) return readLimit(agent, join(store.root, 'empty')); });
+  on('avatar', (who: AgentId | 'user', file: Upload | null) => { store.setAvatar(who, file); emitState(); });
+  on('minutes', (id: string) => shell.showItemInFolder(store.saveMinutes(store.room(id))));
+}
+
+function createWindow() {
+  // 테스트 창을 특정 모니터에만 띄울 때 쓴다
+  const label = process.env.AI_MEETING_DISPLAY;
+  const area = label && screen.getAllDisplays().find((d) => d.label.includes(label))?.workArea;
+  if (label && !area) throw new Error(`모니터를 찾지 못했어요: ${label}`);
+  win = new BrowserWindow({
+    ...(area ? { x: area.x + 40, y: area.y + 40 } : {}),
+    width: 1280, height: 820, minWidth: 900, minHeight: 600, title: 'AI 회의', backgroundColor: '#f4f5f7', autoHideMenuBar: true,
+    webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true },
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL);
+  else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'));
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', () => { win?.show(); win?.focus(); });
+  void app.whenReady().then(() => {
+    app.setAppUserModelId('ai-meeting');
+    store = new Store(app.getPath('userData') + sep + 'data');
+    // 화면에는 첨부와 프사 폴더의 파일만 보여준다
+    protocol.handle('media', (req) => {
+      const path = resolve(decodeURIComponent(new URL(req.url).pathname.slice(1)));
+      const ok = ['attachments', 'avatars'].some((d) => path.startsWith(join(store.root, d) + sep));
+      return ok ? net.fetch(pathToFileURL(path).href) : new Response(null, { status: 403 });
+    });
+    void refreshInfo();
+    handlers();
+    createWindow();
+  });
+  app.on('window-all-closed', () => { for (const r of running.values()) r.abort.abort(); for (const w of workers.values()) w.stopAll(); app.quit(); });
+}

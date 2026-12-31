@@ -1,0 +1,76 @@
+export const AGENTS = ['claude', 'codex', 'gemini'] as const;
+export type AgentId = (typeof AGENTS)[number];
+export const AGENT_NAME: Record<AgentId, string> = { claude: '클로드', codex: '코덱스', gemini: '제미나이' };
+
+export interface Attachment { id: string; name: string; path: string; image: boolean }
+export type Phase = 'chat' | 'roles' | 'opinion' | 'rebuttal' | 'conclusion';
+export interface Message {
+  id: string;
+  from: AgentId | 'user' | 'system';
+  text: string;
+  at: number;
+  phase?: Phase;
+  role?: string;
+  error?: boolean;
+  attachments?: Attachment[];
+}
+/** todo 승인 전 · waiting 선행 작업 대기 · ready 검토 끝, 합치기 대기 */
+export type TaskStatus = 'todo' | 'waiting' | 'running' | 'review' | 'ready' | 'failed' | 'merged' | 'discarded';
+export interface Task {
+  id: string;
+  title: string;
+  assignee: AgentId;
+  detail: string;
+  dependsOn: string[];
+  status: TaskStatus;
+  worktree?: string;
+  branch?: string;
+  /** 작업을 시작한 커밋. diff의 기준 */
+  base?: string;
+  summary?: string;
+  review?: { by: AgentId; text: string };
+  error?: string;
+}
+export interface AgentSetting { enabled: boolean; model: string; effort: string }
+export interface ModelOption { id: string; name: string; efforts: string[] }
+export interface AgentInfo { agent: AgentId; installed: boolean; loggedIn: boolean; models: ModelOption[]; efforts: string[] }
+export interface SshServer { id: string; name: string; target: string; port: number; keyPath: string }
+/** 사용자의 답을 기다리는 요청 */
+export interface Request {
+  id: string;
+  roomId: string;
+  agent: AgentId;
+  kind: 'command' | 'ssh' | 'question';
+  text: string;
+  where: string;
+}
+export interface Answer { allow: boolean; always?: boolean; text?: string }
+export interface GitFile { path: string; code: string; risky: boolean }
+export interface GitStatus { repo: boolean; hasCommit: boolean; branch: string; remote: string; ahead: number; behind: number; upstream: boolean; files: GitFile[] }
+export interface Project { id: string; name: string; path: string }
+export interface Room {
+  id: string;
+  title: string;
+  projectId: string | null;
+  createdAt: number;
+  updatedAt: number;
+  messages: Message[];
+  tasks: Task[];
+}
+export type RoomSummary = Omit<Room, 'messages' | 'tasks'>;
+export interface LimitWindow { label: string; remaining: number; resets: string }
+export interface AgentLimit { agent: AgentId; windows: LimitWindow[]; error?: string }
+export interface AppState {
+  projects: Project[];
+  rooms: RoomSummary[];
+  avatars: Partial<Record<AgentId | 'user', string>>;
+  agents: Record<AgentId, AgentSetting>;
+  servers: SshServer[];
+}
+export interface Upload { name: string; data: ArrayBuffer }
+
+export type AppEvent =
+  | { type: 'state'; state: AppState }
+  | { type: 'room'; room: Room }
+  | { type: 'requests'; requests: Request[] }
+  | { type: 'busy'; roomId: string; running: boolean; typing: AgentId[]; phase: Phase | null };

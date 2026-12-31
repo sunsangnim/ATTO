@@ -1,0 +1,47 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { AgentId, AgentInfo, AgentLimit, AgentSetting, Answer, AppEvent, AppState, GitStatus, Phase, Project, Request, Room, SshServer, Task, Upload } from '../core/types';
+
+const api = {
+  state: (): Promise<AppState> => ipcRenderer.invoke('state'),
+  addProject: (): Promise<Project | null> => ipcRenderer.invoke('project:add'),
+  createRoom: (projectId: string | null): Promise<Room> => ipcRenderer.invoke('room:create', projectId),
+  openRoom: (id: string): Promise<{ room: Room; running: boolean; typing: AgentId[]; phase: Phase | null }> => ipcRenderer.invoke('room:open', id),
+  deleteRoom: (id: string): Promise<void> => ipcRenderer.invoke('room:delete', id),
+  send: (id: string, text: string, files: Upload[], mode: 'meeting' | 'chat', tools: boolean): Promise<void> => ipcRenderer.invoke('send', id, text, files, mode, tools),
+  stop: (id: string): Promise<void> => ipcRenderer.invoke('stop', id),
+  limit: (agent: AgentId): Promise<AgentLimit> => ipcRenderer.invoke('limit', agent),
+  setAvatar: (who: AgentId | 'user', file: Upload | null): Promise<void> => ipcRenderer.invoke('avatar', who, file),
+  showMinutes: (id: string): Promise<void> => ipcRenderer.invoke('minutes', id),
+  requests: (): Promise<Request[]> => ipcRenderer.invoke('requests'),
+  answer: (id: string, a: Answer): Promise<void> => ipcRenderer.invoke('answer', id, a),
+  agents: (again = false): Promise<AgentInfo[]> => ipcRenderer.invoke('agents', again),
+  setAgent: (agent: AgentId, s: AgentSetting): Promise<void> => ipcRenderer.invoke('agent:set', agent, s),
+  login: (agent: AgentId): Promise<void> => ipcRenderer.invoke('agent:login', agent),
+  addServer: (s: Omit<SshServer, 'id'>): Promise<void> => ipcRenderer.invoke('ssh:add', s),
+  pickKey: (): Promise<string | null> => ipcRenderer.invoke('ssh:key'),
+  removeServer: (id: string): Promise<void> => ipcRenderer.invoke('ssh:remove', id),
+  editTask: (room: string, id: string, p: Pick<Task, 'title' | 'detail' | 'assignee' | 'dependsOn'>): Promise<void> => ipcRenderer.invoke('task:edit', room, id, p),
+  removeTask: (room: string, id: string): Promise<void> => ipcRenderer.invoke('task:remove', room, id),
+  approve: (room: string): Promise<void> => ipcRenderer.invoke('task:approve', room),
+  stopTask: (room: string, id: string): Promise<void> => ipcRenderer.invoke('task:stop', room, id),
+  handoff: (room: string, id: string, to: AgentId, note: string): Promise<void> => ipcRenderer.invoke('task:handoff', room, id, to, note),
+  merge: (room: string, id: string): Promise<void> => ipcRenderer.invoke('task:merge', room, id),
+  discard: (room: string, id: string): Promise<void> => ipcRenderer.invoke('task:discard', room, id),
+  diff: (room: string, id: string): Promise<string> => ipcRenderer.invoke('task:diff', room, id),
+  git: {
+    status: (p: string): Promise<GitStatus> => ipcRenderer.invoke('git:status', p),
+    init: (p: string): Promise<void> => ipcRenderer.invoke('git:init', p),
+    commit: (p: string, paths: string[], message: string): Promise<void> => ipcRenderer.invoke('git:commit', p, paths, message),
+    push: (p: string): Promise<void> => ipcRenderer.invoke('git:push', p),
+    pull: (p: string): Promise<void> => ipcRenderer.invoke('git:pull', p),
+    connect: (p: string, url: string): Promise<void> => ipcRenderer.invoke('git:connect', p, url),
+    create: (p: string, name: string, isPublic: boolean): Promise<void> => ipcRenderer.invoke('git:create', p, name, isPublic),
+  },
+  onEvent: (fn: (e: AppEvent) => void) => {
+    const listener = (_: unknown, e: AppEvent) => fn(e);
+    ipcRenderer.on('event', listener);
+    return () => { ipcRenderer.off('event', listener); };
+  },
+};
+export type Api = typeof api;
+contextBridge.exposeInMainWorld('api', api);
