@@ -1,5 +1,5 @@
-import { ArrowUp, Check, CheckCheck, CircleHelp, FileText, Folder, FolderPlus, FoldVertical, Gavel, Globe, Layers, Lightbulb, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Server, Settings as Gear, Square, SquarePen, SquareTerminal, Sun, Swords, UserCog, Users, X, type LucideIcon } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ArrowUp, Check, CheckCheck, CircleHelp, FileText, Folder, FolderPlus, FoldVertical, Gavel, Globe, Layers, Lightbulb, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Server, Settings as Gear, Square, SquarePen, SquareTerminal, Sun, Swords, UserCog, Users, X, type LucideIcon } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkGfm from 'remark-gfm';
@@ -89,7 +89,7 @@ export function App() {
     if (current.current === id) { current.current = null; setRoom(null); }
   });
 
-  if (!state) return <AppSkeleton />;
+  if (!state) return <><TitleBar /><AppSkeleton /></>;
   const agents = AGENTS.filter((a) => state.agents[a]?.enabled && infos.find((i) => i.agent === a)?.loggedIn);
   const picker = (meeting: boolean) => <Picker state={state} infos={infos} agents={agents} checking={checking} meeting={meeting} refresh={refresh} onSettings={() => setSettings(true)} attempt={attempt} />;
   const project = state.projects.find((p) => p.id === (room ? room.projectId : home));
@@ -98,11 +98,15 @@ export function App() {
   const status = (id: string) => ({ running: !!busy[id]?.running, waiting: requests.some((q) => q.roomId === id) });
   const now = (room && busy[room.id]) || IDLE;
   const openProject = (id: string | null) => { const last = state.rooms.find((r) => r.projectId === id); if (last) void open(last.id); else goHome(id); };
+  const { nav, panel } = state;
   return (
+    <>
+    <TitleBar
+      left={<Btn icon={nav ? PanelLeftClose : PanelLeftOpen} size={17} aria-expanded={nav} label={nav ? '왼쪽 칸 접기' : '왼쪽 칸 펼치기'} onClick={() => attempt(() => window.api.setPrefs({ nav: !nav }))} />}
+      right={<Btn icon={panel ? PanelRightClose : PanelRightOpen} size={17} aria-expanded={panel} label={panel ? '오른쪽 칸 접기' : '오른쪽 칸 펼치기'} onClick={() => attempt(() => window.api.setPrefs({ panel: !panel }))} />} />
     <div className="app">
       <aside className={state.nav ? 'side' : 'side shut'} aria-label="프로젝트와 설정">
         <div className="side-top">
-          <Btn icon={state.nav ? PanelLeftClose : PanelLeftOpen} aria-expanded={state.nav} label={state.nav ? '왼쪽 칸 접기' : '왼쪽 칸 펼치기'} onClick={() => attempt(() => window.api.setPrefs({ nav: !state.nav }))} />
           <Btn icon={SquarePen} label="새 대화" onClick={() => goHome(here)} />
           {state.nav && <><span className="grow" />
           <Btn icon={Layers} label="그룹 만들기" hint="프로젝트를 끌어다 넣어요" onClick={() => attempt(async () => setNaming((await window.api.addGroup()).id))} />
@@ -153,13 +157,17 @@ export function App() {
         <Terminals projectId={project?.id ?? null} visible={terminal && !!room} onClose={() => setTerminal(false)} attempt={attempt} />
       </main>
 
-      <Side room={room} project={project} agents={agents} avatars={state.avatars} attempt={attempt} open={state.panel} onToggle={(panel) => attempt(() => window.api.setPrefs({ panel }))}
+      <Side room={room} project={project} agents={agents} avatars={state.avatars} attempt={attempt} open={panel} onOpen={() => attempt(() => window.api.setPrefs({ panel: true }))}
         sessions={<Sessions key={here ?? 'none'} name={project?.name ?? '대화'} rooms={state.rooms.filter((r) => r.projectId === here)} active={room?.id} status={status} onOpen={open} onNew={() => goHome(here)} onDelete={remove} />} />
       {settings && <Settings state={state} infos={infos} updates={updates} checking={checking} refresh={async () => { await Promise.all([refresh(), checkUpdates()]); }} reload={reload} onClose={() => setSettings(false)} />}
       {zoom && <div className="zoom" role="dialog" aria-label={zoom.name} onClick={() => setZoom(null)}><img src={mediaUrl(zoom.path)} alt={zoom.name} /></div>}
     </div>
+    </>
   );
 }
+
+/** 창 제목줄. 빈 곳을 끌면 창이 움직이고, 오른쪽 끝의 창 버튼은 윈도우가 그린다 */
+const TitleBar = ({ left, right }: { left?: ReactNode; right?: ReactNode }) => <header className="titlebar"><img src={icon} alt="" /><span>ATTO</span>{left}<span className="grow" />{right}</header>;
 
 /** 프로젝트 / 대화 제목. 프로젝트를 누르면 그 프로젝트에서 새로 쓴다 */
 function Crumb({ project, title, onProject }: { project?: Project; title: string; onProject?: () => void }) {

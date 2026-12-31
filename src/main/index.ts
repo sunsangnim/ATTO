@@ -387,13 +387,18 @@ function handlers() {
   on('minutes', (id: string) => shell.showItemInFolder(store.saveMinutes(store.room(id))));
 }
 
+/** 제목줄은 화면이 그리고, 창 버튼만 윈도우가 같은 색으로 얹는다. 높이는 style.css의 --bar보다 줄 두께만큼 작다 */
+const windowButtons = () => (nativeTheme.shouldUseDarkColors ? { color: '#1e2128', symbolColor: '#e8eaef', height: 35 } : { color: '#ffffff', symbolColor: '#1d2129', height: 35 });
+
 function createWindow() {
   const area = testArea();
   win = new BrowserWindow({
-    ...(area ? { x: area.x + 40, y: area.y + 40 } : {}),
+    ...(area ? { x: area.x + 40, y: area.y + 40, show: false } : {}),
     width: 1280, height: 820, minWidth: 900, minHeight: 600, title: 'ATTO', backgroundColor: nativeTheme.shouldUseDarkColors ? '#15171c' : '#f4f5f7', autoHideMenuBar: true,
+    titleBarStyle: 'hidden', titleBarOverlay: windowButtons(),
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true },
   });
+  if (area) win.showInactive(); // 시험 창이 사용자가 치던 글자를 가로채지 않게 한다
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url);
     return { action: 'deny' };
@@ -425,6 +430,7 @@ else {
     void refreshInfo();
     handlers();
     createWindow();
+    nativeTheme.on('updated', () => { if (win && !win.isDestroyed()) win.setTitleBarOverlay(windowButtons()); });
   });
   app.on('window-all-closed', () => { for (const r of running.values()) r.abort.abort(); for (const h of hints.values()) h.abort(); for (const w of workers.values()) w.stopAll(); terminals.closeAll(); void browser.closeAll().finally(() => app.quit()); });
 }
