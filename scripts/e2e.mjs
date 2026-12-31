@@ -17,6 +17,7 @@ try {
   await page.locator('input[type=file][multiple]').setInputFiles(image);
   await page.locator('textarea').fill('첨부 이미지에 적힌 단어를 앱 이름으로 써도 될지 짧게 회의해 줘. 각자 두 문장 이내로.');
   await shot('1-compose.png');
+  await page.getByRole('button', { name: '회의', exact: true }).click();
   await page.getByRole('button', { name: '회의 시작' }).click();
   await page.locator('.typing').first().waitFor();
   await page.locator('.divider').first().waitFor({ timeout: 90_000 });

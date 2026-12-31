@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { agentCommand, parseReply, type Ask } from '../src/core/agents';
-import { parseAgyModels } from '../src/core/info';
+import { parseAgyBase, parseAgyModels, parseClaudeModels, parseCodexBase } from '../src/core/info';
 import { parseClaude, parseCodex, parseGemini } from '../src/core/limits';
 import { chat, meeting, mentions, parseTasks, replaceTodo, type MeetingContext } from '../src/core/meeting';
 import { Store } from '../src/core/store';
@@ -77,6 +77,20 @@ describe('CLI 연결', () => {
     expect(agentCommand('codex', i('gpt-6-sol', 'low')).args.join(' ')).toContain('-m gpt-6-sol --effort low');
     expect(agentCommand('gemini', i('gemini-helium', 'high')).args.join(' ')).toContain('--model gemini-helium-high');
     expect(parseAgyModels('Fetching…\ngemini-helium-high\tGemini Helium (High)\ngemini-helium-low\tGemini Helium (Low)')).toEqual([{ id: 'gemini-helium', name: 'Gemini Helium', efforts: ['low', 'high'] }]);
+  });
+  it('모델을 버전까지 보여주고 기본 모델의 이름을 찾는다', () => {
+    const m = (value: string, resolvedModel: string, displayName: string, supportsEffort = true) => ({ value, resolvedModel, displayName, supportsEffort, supportedEffortLevels: ['low', 'high'] });
+    const out = JSON.stringify({ type: 'control_response', response: { response: { models: [m('default', 'x-2', 'Default'), m('opus', 'x-2', 'Opus 5.6'), m('old', 'h', 'Haiku 4.5', false)] } } });
+    expect(parseClaudeModels(`로그\n${out}`)).toEqual({ base: 'Opus 5.6', models: [{ id: 'opus', name: 'Opus 5.6', efforts: ['low', 'high'] }, { id: 'old', name: 'Haiku 4.5', efforts: [] }] });
+    expect(parseAgyModels('gemini-4-hydrogen-low\tGemini Hydrogen (Low)\ngemini-3.7-flash-low\tGemini 3.7 Flash (Low)').map((x) => x.name)).toEqual(['Gemini 4 Hydrogen', 'Gemini 3.7 Flash']);
+    const agy = 'Fetching…\ngemini-helium-high\tGemini Helium (High)\ngemini-4-hydrogen-low\tGemini Hydrogen (Low)';
+    const log = (label: string) => `I1231 model_config_manager.go:568] Propagating selected model override to backend: label="${label}"`;
+    expect(parseAgyBase(log('Gemini Helium (High)'), agy)).toEqual({ model: 'Gemini Helium', effort: 'high' });
+    expect(parseAgyBase(log('Gemini Hydrogen (Low)'), agy)).toEqual({ model: 'Gemini 4 Hydrogen', effort: 'low' });
+    expect(parseAgyBase(log('없는 모델 (High)'), agy)).toEqual({ model: '', effort: '' });
+    expect(parseAgyBase('', agy)).toEqual({ model: '', effort: '' });
+    expect(parseClaudeModels('')).toEqual({ base: '', models: [] });
+    expect(parseCodexBase('{"id":3,"result":{"config":{"model":"g","model_reasoning_effort":"medium"}}}', [{ id: 'g', name: 'GPT', efforts: [] }])).toEqual({ model: 'GPT', effort: 'medium' });
   });
   it('작업 중에도 제미나이의 자체 쓰기는 막는다', () => {
     const args = agentCommand('gemini', { prompt: 'p', cwd: '.', attachments: [], work: true }).args.join(' ');

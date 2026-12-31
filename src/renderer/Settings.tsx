@@ -61,8 +61,8 @@ export function Settings({ state, infos, checking, refresh, onClose }: { state: 
                 const next = i.models.find((m) => m.id === e.target.value);
                 const fits = !next || next.efforts.includes(s.effort);
                 void set({ model: e.target.value, effort: fits && s.effort ? s.effort : next && i.agent === 'gemini' ? (next.efforts.includes('medium') ? 'medium' : next.efforts[0] ?? '') : '' });
-              }}><option value="">기본</option>{i.models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
-              <label title="추론 강도 · 높이면 더 오래 생각하고 한도도 더 써요"><Brain size={16} aria-label="추론 강도" /><select value={s.effort} onChange={(e) => set({ effort: e.target.value })}>{!mustPick && <option value="">기본</option>}{efforts.map((e) => <option key={e} value={e}>{EFFORT[e] ?? e}</option>)}</select></label>
+              }}><option value="">{i.base.model ? `${i.base.model} (기본)` : '기본'}</option>{i.models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+              <label title="추론 강도 · 높이면 더 오래 생각하고 한도도 더 써요"><Brain size={16} aria-label="추론 강도" /><select value={s.effort} onChange={(e) => set({ effort: e.target.value })}>{!mustPick && <option value="">{!s.model && i.base.effort ? `${EFFORT[i.base.effort] ?? i.base.effort} (기본)` : '기본'}</option>}{efforts.map((e) => <option key={e} value={e}>{EFFORT[e] ?? e}</option>)}</select></label>
               {i.agent === 'codex' && <Mark icon={Info} label="코덱스가 파일을 읽거나 작업 폴더 안에서 돌리는 명령은 승인 없이 자체 샌드박스에서 실행돼요" />}
             </div>}
           </section>

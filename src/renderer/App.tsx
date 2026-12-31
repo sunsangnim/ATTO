@@ -74,6 +74,11 @@ export function App() {
 
   if (!state) return null;
   const agents = AGENTS.filter((a) => state.agents[a].enabled && infos.find((i) => i.agent === a)?.loggedIn);
+  const models = agents.map((a) => {
+    const i = infos.find((x) => x.agent === a)!;
+    const { model } = state.agents[a];
+    return `${AGENT_NAME[a]}: ${i.models.find((m) => m.id === model)?.name ?? (model || i.base.model || '기본')}`;
+  }).join('\n');
   const project = state.projects.find((p) => p.id === room?.projectId);
   const now = (room && busy[room.id]) || IDLE;
   return (
@@ -101,7 +106,7 @@ export function App() {
         {!room ? (
           <div className="home">
             <h1>오늘은 무엇을 회의할까요?</h1>
-            <Composer key={`h${home}`} running={false} agents={agents} avatars={state.avatars} onSettings={() => setSettings(true)} onSend={start} onError={setError}
+            <Composer key={`h${home}`} running={false} agents={agents} models={models} avatars={state.avatars} onSettings={() => setSettings(true)} onSend={start} onError={setError}
               project={<label className="folder" title="회의할 프로젝트"><Folder size={15} aria-hidden /><select aria-label="프로젝트" value={home ?? ''} onChange={(e) => setHome(e.target.value || null)}><option value="">—</option>{state.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>} />
             <div className="recent">
               {state.rooms.slice(0, 4).map((r) => <button key={r.id} onClick={() => open(r.id)}>{r.projectId ? <Folder size={17} aria-hidden /> : <MessageCircle size={17} aria-hidden />}<span>{r.title}</span></button>)}
@@ -121,7 +126,7 @@ export function App() {
             </header>
             <Talk key={room.id} room={room} busy={now} avatars={state.avatars} onZoom={setZoom} />
             {requests.filter((r) => r.roomId === room.id).map((r) => <RequestCard key={r.id} request={r} avatars={state.avatars} />)}
-            <Composer key={`c${room.id}`} running={now.running} agents={agents} avatars={state.avatars} onSettings={() => setSettings(true)} onSend={(t, f, m, tools) => attempt(() => window.api.send(room.id, t, f, m, tools))} onError={setError} />
+            <Composer key={`c${room.id}`} running={now.running} agents={agents} models={models} avatars={state.avatars} onSettings={() => setSettings(true)} onSend={(t, f, m, tools) => attempt(() => window.api.send(room.id, t, f, m, tools))} onError={setError} />
           </>
         )}
         <Terminals projectId={project?.id ?? null} visible={terminal && !!room} onClose={() => setTerminal(false)} attempt={attempt} />
@@ -203,9 +208,9 @@ function Talk({ room, busy, avatars, onZoom }: { room: Room; busy: Busy; avatars
   );
 }
 
-function Composer({ running, agents, avatars, project, onSettings, onSend, onError }: { running: boolean; agents: AgentId[]; avatars: Avatars; project?: React.ReactNode; onSettings: () => void; onSend: (text: string, files: Upload[], mode: 'meeting' | 'chat', tools: boolean) => Promise<boolean>; onError: (e: string) => void }) {
+function Composer({ running, agents, models, avatars, project, onSettings, onSend, onError }: { running: boolean; agents: AgentId[]; models: string; avatars: Avatars; project?: React.ReactNode; onSettings: () => void; onSend: (text: string, files: Upload[], mode: 'meeting' | 'chat', tools: boolean) => Promise<boolean>; onError: (e: string) => void }) {
   const [text, setText] = useState('');
-  const [mode, setMode] = useState<'meeting' | 'chat'>('meeting');
+  const [mode, setMode] = useState<'meeting' | 'chat'>('chat');
   const [files, setFiles] = useState<{ file: File; url: string | null }[]>([]);
   const [over, setOver] = useState(false);
   const [tools, setTools] = useState(false);
@@ -246,12 +251,12 @@ function Composer({ running, agents, avatars, project, onSettings, onSend, onErr
           onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); add(e.clipboardData.files); } }}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
         {project}
-        <button type="button" className="ib crew" aria-label="AI와 모델 설정" title={`${agents.map((a) => AGENT_NAME[a]).join(', ') || '연결된 AI 없음'} · 모델 설정`} onClick={onSettings}>{agents.length ? <span className="stack">{agents.map((a) => <Avatar key={a} who={a} src={avatars[a]} size={22} />)}</span> : <UserCog size={18} aria-hidden />}</button>
+        <button type="button" className="ib crew" aria-label="AI와 모델 설정" title={models || '연결된 AI 없음'} onClick={onSettings}>{agents.length ? <span className="stack">{agents.map((a) => <Avatar key={a} who={a} src={avatars[a]} size={22} />)}</span> : <UserCog size={18} aria-hidden />}</button>
         {!running && <>
           <Btn icon={SquareTerminal} aria-pressed={tools} label="명령·SSH 쓰기" hint="AI가 쓰려 할 때마다 물어봐요" onClick={() => setTools(!tools)} />
           <div className="modes" role="group" aria-label="방식">
-            <Btn icon={Users} aria-pressed={mode === 'meeting'} label="회의" hint="의견, 반박, 결론" onClick={() => setMode('meeting')} />
             <Btn icon={MessageCircle} aria-pressed={mode === 'chat'} label="대화" hint="한 번씩만 답해요" onClick={() => setMode('chat')} />
+            <Btn icon={Users} aria-pressed={mode === 'meeting'} label="회의" hint="의견, 반박, 결론" onClick={() => setMode('meeting')} />
           </div>
         </>}
         <Btn icon={ArrowUp} size={20} className="send" disabled={!text.trim() && !files.length} label={running ? '끼어들기' : mode === 'meeting' ? '회의 시작' : '보내기'} onClick={send} />

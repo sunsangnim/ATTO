@@ -35,7 +35,7 @@ export interface Task {
 }
 export interface AgentSetting { enabled: boolean; model: string; effort: string }
 export interface ModelOption { id: string; name: string; efforts: string[] }
-export interface AgentInfo { agent: AgentId; installed: boolean; loggedIn: boolean; models: ModelOption[]; efforts: string[] }
+export interface AgentInfo { agent: AgentId; installed: boolean; loggedIn: boolean; models: ModelOption[]; efforts: string[]; /** 고르지 않았을 때 CLI가 쓰는 모델 이름과 추론 강도. 모르면 빈 문자열 */ base: { model: string; effort: string } }
 export interface SshServer { id: string; name: string; target: string; port: number; keyPath: string }
 /** 사용자의 답을 기다리는 요청 */
 export interface Request {
