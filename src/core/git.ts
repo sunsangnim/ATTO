@@ -110,7 +110,7 @@ export async function saveWork(t: Tree, message: string): Promise<{ skipped: str
   return { skipped: list.filter(skip).map((f) => f.path) };
 }
 
-export const diff = (t: Tree, base: string) => git(t.path, [...safe(t), 'diff', '--no-color', '--no-ext-diff', '--no-textconv', base, 'HEAD']);
+export const diff = (t: Tree, base: string) => git(t.path, [...safe(t), 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', '--submodule=short', base, 'HEAD']);
 
 export async function removeWorktree(repo: string, path: string, branch: string) {
   if (existsSync(path)) await git(repo, ['worktree', 'remove', '--force', path]);

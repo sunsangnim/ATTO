@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { chromium, type BrowserContext, type Page } from 'playwright-core';
+import { chromium, type BrowserContext, type Frame, type Page } from 'playwright-core';
 
 /** 사이트에 들어가도 되는지 사용자에게 묻는다 */
 export type Permit = (origin: string) => Promise<boolean>;
@@ -66,6 +66,9 @@ export class Browser {
 
 export class BrowserSession {
   private page?: Page;
+  private opening?: Promise<Page>;
+  /** 허락받지 않은 곳에 들른 적이 있는지. 다시 돌아와도 내용을 넘기지 않는다 */
+  private tainted = false;
   private origins = new Map<string, Promise<boolean>>();
   private logs: string[] = [];
   constructor(private browser: Browser, private permit: Permit) {}
@@ -88,26 +91,40 @@ export class BrowserSession {
   }
   /** 앞에서 막지 못한 것이 있을 때를 위해, 내용을 넘기기 전에 끼워 넣은 화면까지 다시 확인한다 */
   private async checkFrames(p: Page) {
-    for (const f of p.frames()) {
-      if (await this.granted(f.url())) continue;
+    const bad = await Promise.all(p.frames().map(async (f) => !(await this.granted(f.url()))));
+    if (this.tainted || bad.includes(true)) {
       await this.wipe(p);
       throw new Error('허락받지 않은 사이트가 페이지 안에 들어 있어서 닫았어요');
     }
   }
 
-  private async tab(): Promise<Page> {
-    if (this.page && !this.page.isClosed()) return this.page;
-    this.page = await this.browser.newPage();
-    await this.guard(this.page);
-    this.page.setDefaultTimeout(10_000);
-    this.page.on('console', (m) => { if (m.type() === 'error') this.log(m.text()); });
-    this.page.on('pageerror', (e) => this.log(e.message));
-    return this.page;
+  private tab(): Promise<Page> {
+    if (this.page && !this.page.isClosed()) return Promise.resolve(this.page);
+    this.opening ??= this.prepare().finally(() => { this.opening = undefined; });
+    return this.opening;
+  }
+  /** 보호 장치를 다 단 뒤에만 탭을 내준다. 실패하면 탭을 닫는다 */
+  private async prepare(): Promise<Page> {
+    const p = await this.browser.newPage();
+    try {
+      await this.guard(p, p);
+      p.on('framenavigated', (f) => {
+        void this.granted(f.url()).then((ok) => { if (!ok) this.tainted = true; });
+        // 다른 프로세스로 옮겨 간 iframe은 따로 붙어야 이후 이동을 막을 수 있다
+        if (f !== p.mainFrame()) void this.guard(p, f).catch(() => {});
+      });
+      p.setDefaultTimeout(10_000);
+      p.on('console', (m) => { if (m.type() === 'error') this.log(m.text()); });
+      p.on('pageerror', (e) => this.log(e.message));
+    } catch (e) { await p.close().catch(() => {}); throw e; }
+    this.page = p;
+    return p;
   }
   /** 리다이렉트는 playwright의 route를 거치지 않아서, 크롬에서 직접 한 단계씩 멈춰 확인한다 */
-  private async guard(p: Page) {
-    const cdp = await p.context().newCDPSession(p);
-    const main = (await cdp.send('Page.getFrameTree')).frameTree.frame.id;
+  private async guard(p: Page, target: Page | Frame) {
+    // 부모와 같은 프로세스의 iframe이면 여기서 실패하고, 그때는 부모 쪽 보호가 맡는다
+    const cdp = await p.context().newCDPSession(target);
+    const main = target === p ? (await cdp.send('Page.getFrameTree')).frameTree.frame.id : '';
     cdp.on('Fetch.requestPaused', (e) => {
       const ok = e.frameId === main ? this.allowed(e.request.url) : this.granted(e.request.url);
       void ok.catch(() => false).then((yes) => (yes
@@ -124,6 +141,7 @@ export class BrowserSession {
       if (await p.goto('about:blank').then(() => true, () => false)) break;
     }
     this.logs = [];
+    this.tainted = false;
   }
   private log(t: string) { this.logs.push(t.slice(0, 300)); this.logs = this.logs.slice(-20); }
 

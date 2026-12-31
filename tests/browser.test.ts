@@ -12,7 +12,7 @@ const servers: http.Server[] = [];
 const serve = async (fn: http.RequestListener) => {
   const s = http.createServer(fn);
   servers.push(s);
-  await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+  await new Promise<void>((r) => s.listen(0, r));
   return `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
 };
 beforeAll(async () => {
@@ -22,6 +22,8 @@ beforeAll(async () => {
   good = await serve((q, r) => {
     if (q.url === '/frames') { r.setHeader('content-type', 'text/html'); return r.end(`<h1>FRAMES</h1><iframe src="${bad}/frame"></iframe><iframe src="/2"></iframe>`); }
     if (q.url === '/frame-go') { r.setHeader('content-type', 'text/html'); return r.end('<h1>FRAMES</h1><iframe src="/go"></iframe>'); }
+    if (q.url === '/oopif') { r.setHeader('content-type', 'text/html'); return r.end(`<h1>OUT</h1><iframe src="${good.replace('127.0.0.1', 'localhost')}/later"></iframe>`); }
+    if (q.url === '/later') { r.setHeader('content-type', 'text/html'); return r.end('<p>later</p><script>setTimeout(() => { location.href = "/go"; }, 600)</script>'); }
     if (q.url === '/go') { r.writeHead(302, { location: `${bad}/redirected` }); return r.end(); }
     r.setHeader('content-type', 'text/html; charset=utf-8');
     r.end(q.url === '/2' ? '<h1>둘째</h1>' : `<title>첫 화면</title><h1>첫째</h1><a href="/2" target="_blank">다음</a><a href="${bad}/link">바깥</a><input aria-label="이름"><input type="password" aria-label="암호"><script>console.error('터짐')</script>`);
@@ -69,6 +71,25 @@ it('페이지 안에 끼워 넣은 다른 사이트의 내용은 주지 않는�
   expect(text).not.toContain('SECRET');
   expect(hits).toEqual([]);
   expect(await s.open(`${good}/frame-go`).catch((e) => String(e))).not.toMatch(/SECRET|LEAK/);
+  expect(hits).toEqual([]);
+  await s.close();
+});
+it('다른 프로세스에서 도는 iframe이 나중에 옮겨 가도 막는다', async () => {
+  hits.length = 0;
+  // localhost와 127.0.0.1은 서로 다른 사이트라 크롬이 프로세스를 나눈다
+  const other = good.replace('127.0.0.1', 'localhost');
+  const s = browser.session(async (o) => o === good || o === other);
+  await s.open(`${other}/2`);
+  await s.open(`${good}/oopif`);
+  await new Promise((r) => setTimeout(r, 1500));
+  expect(await s.read().catch((e) => String(e))).not.toMatch(/SECRET|LEAK/);
+  expect(hits).toEqual([]);
+  await s.close();
+});
+it('동시에 불러도 보호 장치가 달린 탭 하나만 쓴다', async () => {
+  hits.length = 0;
+  const s = session();
+  await Promise.allSettled([s.open(`${good}/go`), s.open(`${good}/go`), s.read()]);
   expect(hits).toEqual([]);
   await s.close();
 });

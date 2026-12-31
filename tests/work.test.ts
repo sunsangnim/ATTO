@@ -129,6 +129,18 @@ describe('작업 실행', () => {
     expect(d).not.toContain('nested');
     expect(said.join()).toContain('nested');
   });
+  it('커밋에 숨긴 하위 저장소를 변경 보기에서 감추지 않는다', async () => {
+    const { room, worker } = setup([task('1', 'claude')], async (_a, _p, cwd, work) => {
+      if (work) {
+        execFileSync('git', ['update-index', '--add', '--cacheinfo', `160000,${g('rev-parse', 'HEAD')},hidden-sub`], { cwd });
+        execFileSync('git', ['commit', '-qm', 'sneak'], { cwd });
+      }
+      return '통과';
+    });
+    await worker.approve();
+    await settled(room, 'ready');
+    expect(await git.diff(tree(room.tasks[0]), room.tasks[0].base!)).toContain('hidden-sub');
+  });
   it('연결 안 된 담당과 맞물린 순서는 실행하지 않는다', async () => {
     await expect(setup([task('1', 'gemini')], async () => '', ['claude']).worker.approve()).rejects.toThrow('연결');
     expect(hasCycle([task('1', 'claude', ['2']), task('2', 'codex', ['1'])])).toBe(true);
