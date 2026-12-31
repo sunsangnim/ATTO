@@ -1,6 +1,6 @@
 {
   "name": "ai-meeting",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "type": "module",
   "description": "클로드, 코덱스, 제미나이가 단톡방에서 회의하는 앱",

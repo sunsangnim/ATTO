@@ -12,6 +12,8 @@ export class Store {
   private avatars: AppState['avatars'] = {};
   agents: Record<AgentId, AgentSetting>;
   servers: SshServer[];
+  chatWith: AppState['chatWith'];
+  theme: AppState['theme'];
   private rooms = new Map<string, Room>();
 
   constructor(readonly root: string) {
@@ -20,6 +22,8 @@ export class Store {
     this.projects = settings?.projects ?? [];
     this.avatars = settings?.avatars ?? {};
     this.servers = settings?.servers ?? [];
+    this.chatWith = settings?.chatWith ?? 'claude';
+    this.theme = settings?.theme ?? 'system';
     this.agents = Object.fromEntries(AGENTS.map((a) => [a, { enabled: true, model: '', effort: '', ...settings?.agents?.[a] }])) as Record<AgentId, AgentSetting>;
     for (const f of readdirSync(join(root, 'rooms')).filter((n) => n.endsWith('.json'))) {
       const room = this.read(join(root, 'rooms', f)) as Room | null;
@@ -43,11 +47,11 @@ export class Store {
     renameSync(`${path}.tmp`, path);
   }
 
-  saveSettings() { this.write(join(this.root, 'settings.json'), { projects: this.projects, avatars: this.avatars, agents: this.agents, servers: this.servers }); }
+  saveSettings() { this.write(join(this.root, 'settings.json'), { projects: this.projects, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme }); }
 
   state(): AppState {
     const rooms = [...this.rooms.values()].map(({ messages: _m, tasks: _t, chrome: _c, ...r }) => r).sort((a, b) => b.updatedAt - a.updatedAt);
-    return { projects: this.projects, rooms, avatars: this.avatars, agents: this.agents, servers: this.servers };
+    return { projects: this.projects, rooms, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme };
   }
 
   addProject(path: string): Project {

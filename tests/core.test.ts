@@ -7,7 +7,7 @@ import { parseAgyBase, parseAgyModels, parseClaudeModels, parseCodexBase } from 
 import { parseClaude, parseCodex, parseGemini } from '../src/core/limits';
 import { chat, meeting, mentions, parseTasks, replaceTodo, type MeetingContext } from '../src/core/meeting';
 import { Store } from '../src/core/store';
-import type { Room } from '../src/core/types';
+import { chatTarget, type Room } from '../src/core/types';
 
 const room = (text = '안건'): Room => ({ id: 'r', title: 't', projectId: null, createdAt: 0, updatedAt: 0, tasks: [], messages: [{ id: 'm', from: 'user', text, at: 0 }] });
 const context = (ask: Ask, r = room(), abort = new AbortController()): MeetingContext =>
@@ -49,6 +49,16 @@ describe('회의 진행', () => {
     await chat(ctx);
     expect(ctx.room.messages.slice(1).map((m) => m.from)).toEqual(['codex']);
     expect(mentions('@클로드 @gemini')).toEqual(['claude', 'gemini']);
+  });
+  it('대화는 고른 AI가 답하고 회의에는 모두 참여한다', async () => {
+    const one = { ...context(script), to: chatTarget('gemini', ['claude', 'gemini']) };
+    await chat(one);
+    expect(one.room.messages.slice(1).map((m) => m.from)).toEqual(['gemini']);
+    expect(chatTarget('codex', ['claude', 'gemini'])).toEqual(['claude']);
+    expect(chatTarget('all', ['claude', 'gemini'])).toEqual(['claude', 'gemini']);
+    const all = { ...context(script), to: ['gemini' as const] };
+    await meeting(all);
+    expect(all.room.messages.filter((m) => m.phase === 'opinion')).toHaveLength(3);
   });
   it('연결된 AI만 참여하고 의장을 맡는다', async () => {
     const ctx = { ...context(script), agents: ['claude' as const, 'gemini' as const] };

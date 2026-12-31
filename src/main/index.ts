@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, net, Notification, protocol, screen, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, Notification, protocol, screen, shell } from 'electron';
 import { ask } from '../core/agents';
 import { readLimit } from '../core/limits';
 import * as git from '../core/git';
@@ -11,7 +11,7 @@ import { chat, meeting } from '../core/meeting';
 import { Browser } from '../core/browser';
 import { Store } from '../core/store';
 import { openTools, sshArgs, sshRun, type Gate } from '../core/tools';
-import { AGENTS, AGENT_NAME, type AgentId, type AgentInfo, type AgentSetting, type Answer, type AppEvent, type Attachment, type Phase, type Request, type Room, type SshServer, type Task, type Upload } from '../core/types';
+import { AGENTS, AGENT_NAME, chatTarget, type AgentId, type AgentInfo, type AgentSetting, type Answer, type AppEvent, type AppState, type Attachment, type Phase, type Request, type Room, type SshServer, type Task, type Upload } from '../core/types';
 import { tree, Worker } from '../core/work';
 import { Terminals } from './terminals';
 
@@ -150,7 +150,7 @@ function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' |
       const agents = active();
       if (!agents.length) throw new Error('연결된 AI가 없어요. 설정에서 AI를 연결해 주세요');
       const ctx = {
-        room, changed, busy, agents, tools, chrome: !!room.chrome, signal: state.abort.signal, hasProject: !!project,
+        room, changed, busy, agents, to: chatTarget(store.chatWith, agents), tools, chrome: !!room.chrome, signal: state.abort.signal, hasProject: !!project,
         ask: (agent: AgentId, i: { prompt: string; cwd: string; attachments: Attachment[] }) =>
           askAgent(agent, { room, prompt: i.prompt, cwd: i.cwd, attachments: i.attachments, signal: state.abort.signal, tools, work: false }),
         cwd: project?.path ?? join(store.root, 'empty'), attachmentDir: store.attachmentDir(roomId),
@@ -210,6 +210,12 @@ function handlers() {
   on('agent:set', (agent: AgentId, s: AgentSetting) => {
     if (!AGENTS.includes(agent) || ![s.model, s.effort].every((v) => /^[\w.-]*$/.test(v) && !v.startsWith('-'))) throw new Error('잘못된 설정이에요');
     store.agents[agent] = { enabled: !!s.enabled, model: s.model, effort: s.effort };
+    store.saveSettings();
+    emitState();
+  });
+  on('prefs', (p: Partial<Pick<AppState, 'chatWith' | 'theme'>>) => {
+    if (p.chatWith && (p.chatWith === 'all' || AGENTS.includes(p.chatWith))) store.chatWith = p.chatWith;
+    if (p.theme && ['system', 'light', 'dark'].includes(p.theme)) nativeTheme.themeSource = store.theme = p.theme;
     store.saveSettings();
     emitState();
   });
@@ -280,7 +286,7 @@ function createWindow() {
   const area = testArea();
   win = new BrowserWindow({
     ...(area ? { x: area.x + 40, y: area.y + 40 } : {}),
-    width: 1280, height: 820, minWidth: 900, minHeight: 600, title: 'AI 회의', backgroundColor: '#f4f5f7', autoHideMenuBar: true,
+    width: 1280, height: 820, minWidth: 900, minHeight: 600, title: 'AI 회의', backgroundColor: nativeTheme.shouldUseDarkColors ? '#15171c' : '#f4f5f7', autoHideMenuBar: true,
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true },
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -298,6 +304,7 @@ else {
   void app.whenReady().then(() => {
     app.setAppUserModelId('kr.sunsangnim.ai-meeting');
     store = new Store(app.getPath('userData') + sep + 'data');
+    nativeTheme.themeSource = store.theme;
     // 화면에는 첨부와 프사 폴더의 파일만 보여준다
     protocol.handle('media', (req) => {
       const path = resolve(decodeURIComponent(new URL(req.url).pathname.slice(1)));

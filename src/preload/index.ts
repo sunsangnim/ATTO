@@ -24,6 +24,7 @@ const api = {
   answer: (id: string, a: Answer): Promise<void> => ipcRenderer.invoke('answer', id, a),
   agents: (again = false): Promise<AgentInfo[]> => ipcRenderer.invoke('agents', again),
   setAgent: (agent: AgentId, s: AgentSetting): Promise<void> => ipcRenderer.invoke('agent:set', agent, s),
+  setPrefs: (p: Partial<Pick<AppState, 'chatWith' | 'theme'>>): Promise<void> => ipcRenderer.invoke('prefs', p),
   login: (agent: AgentId): Promise<void> => ipcRenderer.invoke('agent:login', agent),
   addServer: (s: Omit<SshServer, 'id'>): Promise<void> => ipcRenderer.invoke('ssh:add', s),
   pickKey: (): Promise<string | null> => ipcRenderer.invoke('ssh:key'),

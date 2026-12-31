@@ -71,7 +71,14 @@ export interface AppState {
   avatars: Partial<Record<AgentId | 'user', string>>;
   agents: Record<AgentId, AgentSetting>;
   servers: SshServer[];
+  /** 대화에서 답할 AI */
+  chatWith: AgentId | 'all';
+  theme: Theme;
 }
+export type Theme = 'system' | 'light' | 'dark';
+/** 고른 AI의 연결이 끊겼으면 연결된 첫 AI가 답한다 */
+export const chatTarget = (chatWith: AppState['chatWith'], agents: AgentId[]): AgentId[] =>
+  chatWith === 'all' ? agents : agents.includes(chatWith) ? [chatWith] : agents.slice(0, 1);
 export interface Upload { name: string; data: ArrayBuffer }
 
 export type AppEvent =

@@ -1,11 +1,12 @@
-import { ArrowUp, Check, CheckCheck, CircleHelp, FileText, Folder, FolderPlus, Gavel, Globe, Lightbulb, MessageCircle, MessagesSquare, Plus, RefreshCw, Server, Settings as Gear, Square, SquarePen, SquareTerminal, Swords, Trash2, UserCog, Users, X, type LucideIcon } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowUp, Check, CheckCheck, CircleHelp, FileText, Folder, FolderPlus, Gavel, Globe, Lightbulb, MessageCircle, MessagesSquare, Moon, Plus, RefreshCw, Server, Settings as Gear, Square, SquarePen, SquareTerminal, Sun, Swords, Trash2, UserCog, Users, X, type LucideIcon } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Markdown from 'react-markdown';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkGfm from 'remark-gfm';
 import { AGENTS, AGENT_NAME, type AgentId, type AgentLimit, type AppState, type Attachment, type Message, type Phase, type Request, type Room, type RoomSummary, type Upload } from '../core/types';
 import { Btn, Mark } from './Btn';
 import { Avatar, mediaUrl } from './Avatar';
+import { Picker } from './Picker';
 import { Side } from './Side';
 import { Settings, useAgents } from './Settings';
 import { Terminals } from './Terminal';
@@ -74,11 +75,7 @@ export function App() {
 
   if (!state) return null;
   const agents = AGENTS.filter((a) => state.agents[a].enabled && infos.find((i) => i.agent === a)?.loggedIn);
-  const models = agents.map((a) => {
-    const i = infos.find((x) => x.agent === a)!;
-    const { model } = state.agents[a];
-    return `${AGENT_NAME[a]}: ${i.models.find((m) => m.id === model)?.name ?? (model || i.base.model || '기본')}`;
-  }).join('\n');
+  const picker = (meeting: boolean) => <Picker state={state} infos={infos} agents={agents} checking={checking} meeting={meeting} refresh={refresh} onSettings={() => setSettings(true)} attempt={attempt} />;
   const project = state.projects.find((p) => p.id === room?.projectId);
   const now = (room && busy[room.id]) || IDLE;
   return (
@@ -98,7 +95,7 @@ export function App() {
             </section>
           ))}
         </nav>
-        <Limits agents={agents} checking={checking} avatars={state.avatars} onSettings={() => setSettings(true)} />
+        <Limits agents={agents} checking={checking} avatars={state.avatars} onSettings={() => setSettings(true)} onError={setError} />
       </aside>
 
       <main>
@@ -106,7 +103,7 @@ export function App() {
         {!room ? (
           <div className="home">
             <h1>오늘은 무엇을 회의할까요?</h1>
-            <Composer key={`h${home}`} running={false} agents={agents} models={models} avatars={state.avatars} onSettings={() => setSettings(true)} onSend={start} onError={setError}
+            <Composer key={`h${home}`} running={false} picker={picker} onSend={start} onError={setError}
               project={<label className="folder" title="회의할 프로젝트"><Folder size={15} aria-hidden /><select aria-label="프로젝트" value={home ?? ''} onChange={(e) => setHome(e.target.value || null)}><option value="">—</option>{state.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>} />
             <div className="recent">
               {state.rooms.slice(0, 4).map((r) => <button key={r.id} onClick={() => open(r.id)}>{r.projectId ? <Folder size={17} aria-hidden /> : <MessageCircle size={17} aria-hidden />}<span>{r.title}</span></button>)}
@@ -126,7 +123,7 @@ export function App() {
             </header>
             <Talk key={room.id} room={room} busy={now} avatars={state.avatars} onZoom={setZoom} />
             {requests.filter((r) => r.roomId === room.id).map((r) => <RequestCard key={r.id} request={r} avatars={state.avatars} />)}
-            <Composer key={`c${room.id}`} running={now.running} agents={agents} models={models} avatars={state.avatars} onSettings={() => setSettings(true)} onSend={(t, f, m, tools) => attempt(() => window.api.send(room.id, t, f, m, tools))} onError={setError} />
+            <Composer key={`c${room.id}`} running={now.running} picker={picker} onSend={(t, f, m, tools) => attempt(() => window.api.send(room.id, t, f, m, tools))} onError={setError} />
           </>
         )}
         <Terminals projectId={project?.id ?? null} visible={terminal && !!room} onClose={() => setTerminal(false)} attempt={attempt} />
@@ -208,7 +205,7 @@ function Talk({ room, busy, avatars, onZoom }: { room: Room; busy: Busy; avatars
   );
 }
 
-function Composer({ running, agents, models, avatars, project, onSettings, onSend, onError }: { running: boolean; agents: AgentId[]; models: string; avatars: Avatars; project?: React.ReactNode; onSettings: () => void; onSend: (text: string, files: Upload[], mode: 'meeting' | 'chat', tools: boolean) => Promise<boolean>; onError: (e: string) => void }) {
+function Composer({ running, picker: aiPicker, project, onSend, onError }: { running: boolean; picker: (meeting: boolean) => React.ReactNode; project?: React.ReactNode; onSend: (text: string, files: Upload[], mode: 'meeting' | 'chat', tools: boolean) => Promise<boolean>; onError: (e: string) => void }) {
   const [text, setText] = useState('');
   const [mode, setMode] = useState<'meeting' | 'chat'>('chat');
   const [files, setFiles] = useState<{ file: File; url: string | null }[]>([]);
@@ -246,12 +243,12 @@ function Composer({ running, agents, models, avatars, project, onSettings, onSen
       <div className="pill">
         <Btn icon={Plus} size={21} label="파일 첨부" onClick={() => picker.current?.click()} />
         <input ref={picker} type="file" multiple hidden onChange={(e) => { add(e.target.files ?? []); e.target.value = ''; }} />
-        <textarea ref={input} autoFocus value={text} rows={1} aria-label="메시지" placeholder={running ? '끼어들기' : mode === 'meeting' ? '안건을 적어 주세요' : '무엇이든 물어보세요 (@이름)'}
+        {aiPicker(mode === 'meeting')}
+        <textarea ref={input} autoFocus value={text} rows={1} aria-label="메시지" placeholder={running ? '끼어들기' : mode === 'meeting' ? '안건을 적어 주세요' : '무엇이든 물어보세요'}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); add(e.clipboardData.files); } }}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
         {project}
-        <button type="button" className="ib crew" aria-label="AI와 모델 설정" title={models || '연결된 AI 없음'} onClick={onSettings}>{agents.length ? <span className="stack">{agents.map((a) => <Avatar key={a} who={a} src={avatars[a]} size={22} />)}</span> : <UserCog size={18} aria-hidden />}</button>
         {!running && <>
           <Btn icon={SquareTerminal} aria-pressed={tools} label="명령·SSH 쓰기" hint="AI가 쓰려 할 때마다 물어봐요" onClick={() => setTools(!tools)} />
           <div className="modes" role="group" aria-label="방식">
@@ -285,7 +282,14 @@ function RequestCard({ request: r, avatars }: { request: Request; avatars: Avata
   );
 }
 
-function Limits({ agents, checking, avatars, onSettings }: { agents: AgentId[]; checking: boolean; avatars: Avatars; onSettings: () => void }) {
+const DARK = window.matchMedia('(prefers-color-scheme: dark)');
+/** 지금 화면이 어두운지. 고르지 않았으면 윈도우 설정을 따른다 */
+function useDark() {
+  return useSyncExternalStore((fn) => { DARK.addEventListener('change', fn); return () => DARK.removeEventListener('change', fn); }, () => DARK.matches);
+}
+
+function Limits({ agents, checking, avatars, onSettings, onError }: { agents: AgentId[]; checking: boolean; avatars: Avatars; onSettings: () => void; onError: (e: string) => void }) {
+  const dark = useDark();
   const [limits, setLimits] = useState<Partial<Record<AgentId, AgentLimit>>>({});
   const list = agents.join();
   const refresh = useCallback(() => { for (const a of list ? (list.split(',') as AgentId[]) : []) void window.api.limit(a).then((l) => setLimits((x) => ({ ...x, [a]: l }))); }, [list]);
@@ -306,7 +310,7 @@ function Limits({ agents, checking, avatars, onSettings }: { agents: AgentId[]; 
           </div>
         </div>
       ))}
-      <div className="foot"><Btn icon={Gear} label="설정" hint="AI 연결, 모델, 서버" onClick={onSettings} /><Btn icon={RefreshCw} size={16} label="한도 새로고침" onClick={refresh} /></div>
+      <div className="foot"><Btn icon={Gear} label="설정" hint="AI 연결, 모델, 서버" onClick={onSettings} /><Btn icon={dark ? Sun : Moon} label={dark ? '밝은 화면으로' : '어두운 화면으로'} onClick={() => window.api.setPrefs({ theme: dark ? 'light' : 'dark' }).catch((e) => onError(errorText(e)))} /><span className="grow" /><Btn icon={RefreshCw} size={16} label="한도 새로고침" onClick={refresh} /></div>
     </div>
   );
 }

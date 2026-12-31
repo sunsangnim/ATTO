@@ -9,7 +9,7 @@ const page = await app.firstWindow();
 page.on('pageerror', (e) => console.log('pageerror:', e.message));
 const shot = (n) => page.screenshot({ path: join(out, n) });
 try {
-  await page.locator('.crew .avatar').nth(2).waitFor({ timeout: 40_000 });
+  await page.locator('.limits .avatar').nth(2).waitFor({ timeout: 40_000 });
   await page.locator('.meter').nth(4).waitFor({ timeout: 40_000 }).catch(() => {});
   await shot('home.png');
   // 글자도 이름도 없는 버튼이 있으면 알려준다

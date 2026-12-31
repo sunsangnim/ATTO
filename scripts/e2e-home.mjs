@@ -8,7 +8,7 @@ const app = await _electron.launch({ ...(process.env.APP_EXE ? { executablePath:
 const page = await app.firstWindow();
 page.on('pageerror', (e) => console.log('pageerror:', e.message));
 try {
-  await page.locator('.crew .avatar').nth(2).waitFor({ timeout: 40_000 });
+  await page.locator('.limits .avatar').nth(2).waitFor({ timeout: 40_000 });
   await page.getByRole('button', { name: '대화', exact: true }).click();
   await page.locator('textarea').first().fill('@코덱스 숫자 7만 답해 줘');
   await page.keyboard.press('Enter');

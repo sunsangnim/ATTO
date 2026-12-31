@@ -15,7 +15,14 @@ export function useAgents() {
   return { infos, checking, refresh: useCallback(() => load(true), [load]) };
 }
 
-const EFFORT: Record<string, string> = { low: '낮음', medium: '보통', high: '높음', xhigh: '매우 높음', max: '최대', ultra: '울트라', persistent: '지속' };
+/** 모델을 바꾼 설정. 새 모델에 없는 추론 강도는 버린다 */
+export function withModel(i: AgentInfo, s: AgentSetting, id: string): AgentSetting {
+  const next = i.models.find((m) => m.id === id);
+  const fits = !next || next.efforts.includes(s.effort);
+  return { ...s, model: id, effort: fits && s.effort ? s.effort : next && i.agent === 'gemini' ? (next.efforts.includes('medium') ? 'medium' : next.efforts[0] ?? '') : '' };
+}
+
+export const EFFORT: Record<string, string> = { low: '낮음', medium: '보통', high: '높음', xhigh: '매우 높음', max: '최대', ultra: '울트라', persistent: '지속' };
 const EMPTY = { name: '', target: '', port: '22', keyPath: '' };
 
 export function Settings({ state, infos, checking, refresh, onClose }: { state: AppState; infos: AgentInfo[]; checking: boolean; refresh: () => Promise<void>; onClose: () => void }) {
@@ -57,11 +64,7 @@ export function Settings({ state, infos, checking, refresh, onClose }: { state: 
               {i.loggedIn && (s.enabled ? <Btn icon={Unlink} className="danger" label="연결 해제" title="연결 해제 · 이 앱에서만 빠져요. 오르카나 터미널의 로그인은 그대로예요" onClick={() => set({ enabled: false })} /> : <Btn icon={Link} className="primary" label="연결" onClick={() => set({ enabled: true })} />)}
             </div>
             {connected && <div className="row">
-              <label title="모델"><Cpu size={16} aria-label="모델" /><select value={s.model} onChange={(e) => {
-                const next = i.models.find((m) => m.id === e.target.value);
-                const fits = !next || next.efforts.includes(s.effort);
-                void set({ model: e.target.value, effort: fits && s.effort ? s.effort : next && i.agent === 'gemini' ? (next.efforts.includes('medium') ? 'medium' : next.efforts[0] ?? '') : '' });
-              }}><option value="">{i.base.model ? `${i.base.model} (기본)` : '기본'}</option>{i.models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+              <label title="모델"><Cpu size={16} aria-label="모델" /><select value={s.model} onChange={(e) => set(withModel(i, s, e.target.value))}><option value="">{i.base.model ? `${i.base.model} (기본)` : '기본'}</option>{i.models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
               <label title="추론 강도 · 높이면 더 오래 생각하고 한도도 더 써요"><Brain size={16} aria-label="추론 강도" /><select value={s.effort} onChange={(e) => set({ effort: e.target.value })}>{!mustPick && <option value="">{!s.model && i.base.effort ? `${EFFORT[i.base.effort] ?? i.base.effort} (기본)` : '기본'}</option>}{efforts.map((e) => <option key={e} value={e}>{EFFORT[e] ?? e}</option>)}</select></label>
               {i.agent === 'codex' && <Mark icon={Info} label="코덱스가 파일을 읽거나 작업 폴더 안에서 돌리는 명령은 승인 없이 자체 샌드박스에서 실행돼요" />}
             </div>}

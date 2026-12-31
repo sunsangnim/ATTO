@@ -9,6 +9,8 @@ export interface MeetingContext {
   hasProject: boolean;
   /** 연결된 AI만 참여한다 */
   agents: AgentId[];
+  /** 대화에서 답할 AI. 없으면 모두 답한다 */
+  to?: AgentId[];
   tools?: boolean;
   chrome?: boolean;
   signal: AbortSignal;
@@ -125,7 +127,7 @@ async function round(ctx: MeetingContext, agents: AgentId[], phase: Phase, promp
 export async function chat(ctx: MeetingContext): Promise<void> {
   const last = ctx.room.messages.findLast((m) => m.from === 'user');
   const called = mentions(last?.text ?? '').filter((a) => ctx.agents.includes(a));
-  await round(ctx, called.length ? called : ctx.agents, 'chat', (a) =>
+  await round(ctx, called.length ? called : ctx.to ?? ctx.agents, 'chat', (a) =>
     withTalk(ctx, intro(ctx, a), '사용자의 마지막 메시지에 답해.'));
 }
 

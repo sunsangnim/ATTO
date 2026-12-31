@@ -13,7 +13,7 @@ page.on('console', (m) => m.type() === 'error' && log('console:', m.text()));
 page.on('pageerror', (e) => log('pageerror:', e.message));
 const shot = (n) => page.screenshot({ path: join(data, n) });
 try {
-  await page.locator('.crew .avatar').nth(2).waitFor({ timeout: 40_000 });
+  await page.locator('.limits .avatar').nth(2).waitFor({ timeout: 40_000 });
   await page.locator('input[type=file][multiple]').setInputFiles(image);
   await page.locator('textarea').fill('첨부 이미지에 적힌 단어를 앱 이름으로 써도 될지 짧게 회의해 줘. 각자 두 문장 이내로.');
   await shot('1-compose.png');
