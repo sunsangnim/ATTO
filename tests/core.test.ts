@@ -145,6 +145,28 @@ describe('저장', () => {
   });
   const dirs: string[] = [];
   afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+  it('프로젝트와 그룹의 순서를 바꾸고 기억한다', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aim-'));
+    dirs.push(dir);
+    const s = new Store(dir);
+    const [a, b, c] = ['가', '나', '다'].map((n) => s.addProject(`C:\\순서\\${n}`));
+    const names = () => new Store(dir).state().projects.map((p) => p.name).join('');
+    s.moveProject(c.id, a.id, false);
+    expect(names()).toBe('다가나');
+    s.moveProject(c.id, b.id, true);
+    expect(names()).toBe('가나다');
+    s.moveProject(a.id, a.id, true);
+    expect(names()).toBe('가나다');
+    const [g, h] = [s.addGroup(), s.addGroup()];
+    s.moveGroup(h.id, g.id, false);
+    expect(new Store(dir).state().groups.map((x) => x.id)).toEqual([h.id, g.id]);
+    s.setProject(b.id, { groupId: g.id });
+    s.moveProject(a.id, b.id, false);
+    expect(s.state().projects.filter((p) => p.groupId === g.id).map((p) => p.name)).toEqual(['가', '나']);
+    s.moveProject(a.id, c.id, true);
+    expect(s.state().projects.find((p) => p.id === a.id)?.groupId).toBeUndefined();
+    expect(() => s.moveProject(a.id, 'x', true)).toThrow('프로젝트');
+  });
   it('다시 열어도 대화가 남고 첨부는 방 폴더 안에만 저장된다', () => {
     const dir = mkdtempSync(join(tmpdir(), 'aim-'));
     dirs.push(dir);

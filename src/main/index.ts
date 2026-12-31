@@ -180,6 +180,8 @@ function handlers() {
     return project;
   });
   on('project:set', (id: string, p: { groupId?: string | null; collapsed?: boolean }) => { store.setProject(id, p); emitState(); });
+  on('project:move', (id: string, target: string, after: boolean) => { store.moveProject(id, target, !!after); emitState(); });
+  on('group:move', (id: string, target: string, after: boolean) => { store.moveGroup(id, target, !!after); emitState(); });
   on('project:remove', (id: string) => {
     const rooms = store.roomsOf(id);
     if (rooms.some((r) => running.has(r.id) || workers.get(r.id)?.active)) throw new Error('회의나 작업을 먼저 멈춰 주세요');

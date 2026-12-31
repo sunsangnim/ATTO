@@ -7,6 +7,15 @@ const IMAGE = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
 const MAX_FILE = 25 * 1024 * 1024;
 const ID = /^[0-9a-f-]{36}$/;
 
+/** 목록에서 하나를 다른 것의 앞이나 뒤로 옮긴다 */
+function place<T extends { id: string }>(list: T[], id: string, targetId: string, after: boolean): T[] {
+  const item = list.find((x) => x.id === id);
+  if (!item || id === targetId) return list;
+  const rest = list.filter((x) => x !== item);
+  const at = rest.findIndex((x) => x.id === targetId);
+  return at < 0 ? list : rest.toSpliced(at + (after ? 1 : 0), 0, item);
+}
+
 export class Store {
   private projects: Project[] = [];
   private groups: Group[] = [];
@@ -81,11 +90,27 @@ export class Store {
 
   setProject(id: string, p: { groupId?: string | null; collapsed?: boolean }) {
     const project = this.known(id);
-    if (p.groupId !== undefined) {
+    if (p.groupId !== undefined && p.groupId !== (project.groupId ?? null)) {
+      // 새로 들어간 곳의 맨 아래에 둔다
+      this.projects = [...this.projects.filter((x) => x !== project), project];
       if (p.groupId === null) delete project.groupId;
       else project.groupId = this.group(p.groupId).id;
     }
     if (p.collapsed !== undefined) project.collapsed = !!p.collapsed;
+    this.saveSettings();
+  }
+
+  /** 다른 프로젝트의 앞이나 뒤로 옮긴다. 그 프로젝트가 있는 그룹으로 들어간다 */
+  moveProject(id: string, targetId: string, after: boolean) {
+    const project = this.known(id);
+    const { groupId } = this.known(targetId);
+    if (groupId) project.groupId = groupId; else delete project.groupId;
+    this.projects = place(this.projects, id, targetId, after);
+    this.saveSettings();
+  }
+
+  moveGroup(id: string, targetId: string, after: boolean) {
+    this.groups = place(this.groups, this.group(id).id, this.group(targetId).id, after);
     this.saveSettings();
   }
 
