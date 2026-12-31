@@ -1,8 +1,9 @@
 import { Brain, Cpu, Image, Info, KeyRound, Link, LogIn, Plus, RefreshCw, RotateCcw, Server, TriangleAlert, Unlink, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AGENT_NAME, type AgentId, type AgentInfo, type AgentSetting, type AppState } from '../core/types';
+import { AGENTS, AGENT_NAME, type AgentId, type AgentInfo, type AgentSetting, type AppState } from '../core/types';
 import { Avatar } from './Avatar';
 import { Btn, Mark } from './Btn';
+import { SettingsRows } from './Skeleton';
 
 export function useAgents() {
   const [infos, setInfos] = useState<AgentInfo[]>([]);
@@ -47,6 +48,7 @@ export function Settings({ state, infos, checking, refresh, onClose }: { state: 
       <header>{photo('user')}<span className="grow" /><Btn icon={RefreshCw} label={checking ? '연결 확인 중' : '연결 다시 확인'} className={checking ? 'spin' : ''} disabled={checking} onClick={() => attempt(refresh)} /><Btn icon={X} label="닫기" onClick={() => box.current?.close()} /></header>
       {error && <p className="bad" role="alert">{error}</p>}
 
+      {!infos.length && checking && <SettingsRows count={AGENTS.length} />}
       {infos.map((i) => {
         const s = state.agents[i.agent];
         const set = (p: Partial<AgentSetting>) => attempt(() => window.api.setAgent(i.agent, { ...s, ...p }));

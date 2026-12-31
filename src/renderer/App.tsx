@@ -7,6 +7,7 @@ import { AGENTS, AGENT_NAME, type AgentId, type AgentLimit, type AppState, type 
 import { Btn, Mark } from './Btn';
 import { Avatar, mediaUrl } from './Avatar';
 import { Picker } from './Picker';
+import { AppSkeleton, LimitBars, LimitRows } from './Skeleton';
 import { Side } from './Side';
 import { Settings, useAgents } from './Settings';
 import { Terminals } from './Terminal';
@@ -73,7 +74,7 @@ export function App() {
     if (current.current === id) { current.current = null; setRoom(null); }
   });
 
-  if (!state) return null;
+  if (!state) return <AppSkeleton />;
   const agents = AGENTS.filter((a) => state.agents[a].enabled && infos.find((i) => i.agent === a)?.loggedIn);
   const picker = (meeting: boolean) => <Picker state={state} infos={infos} agents={agents} checking={checking} meeting={meeting} refresh={refresh} onSettings={() => setSettings(true)} attempt={attempt} />;
   const project = state.projects.find((p) => p.id === room?.projectId);
@@ -95,7 +96,7 @@ export function App() {
             </section>
           ))}
         </nav>
-        <Limits agents={agents} checking={checking} avatars={state.avatars} onSettings={() => setSettings(true)} onError={setError} />
+        <Limits agents={agents} expected={AGENTS.filter((a) => state.agents[a].enabled).length} checking={checking} avatars={state.avatars} onSettings={() => setSettings(true)} onError={setError} />
       </aside>
 
       <main>
@@ -288,7 +289,7 @@ function useDark() {
   return useSyncExternalStore((fn) => { DARK.addEventListener('change', fn); return () => DARK.removeEventListener('change', fn); }, () => DARK.matches);
 }
 
-function Limits({ agents, checking, avatars, onSettings, onError }: { agents: AgentId[]; checking: boolean; avatars: Avatars; onSettings: () => void; onError: (e: string) => void }) {
+function Limits({ agents, expected, checking, avatars, onSettings, onError }: { agents: AgentId[]; expected: number; checking: boolean; avatars: Avatars; onSettings: () => void; onError: (e: string) => void }) {
   const dark = useDark();
   const [limits, setLimits] = useState<Partial<Record<AgentId, AgentLimit>>>({});
   const list = agents.join();
@@ -296,13 +297,13 @@ function Limits({ agents, checking, avatars, onSettings, onError }: { agents: Ag
   useEffect(() => { refresh(); const t = setInterval(refresh, 5 * 60_000); return () => clearInterval(t); }, [refresh]);
   return (
     <div className="limits">
-      {!agents.length && <small>{checking ? '…' : <Mark icon={UserCog} label="연결된 AI가 없어요. 설정에서 연결해 주세요" />}</small>}
+      {!agents.length && (checking ? <LimitRows count={expected} /> : <small><Mark icon={UserCog} label="연결된 AI가 없어요. 설정에서 연결해 주세요" /></small>)}
       {agents.map((a) => (
         <div key={a} className="limit" title={AGENT_NAME[a]}>
           <Avatar who={a} src={avatars[a]} size={30} />
           <div className="grow">
             <strong className="sr">{AGENT_NAME[a]}</strong>
-            {!limits[a] ? <small>…</small> : limits[a].error ? <small title={limits[a].error}>?</small> : limits[a].windows.map((w) => (
+            {!limits[a] ? <LimitBars /> : limits[a].error ? <small title={limits[a].error}>?</small> : limits[a].windows.map((w) => (
               <div key={w.label} className="meter" title={`${AGENT_NAME[a]} ${w.label} 한도 ${w.remaining}% 남음 · ${w.resets}에 초기화`}>
                 <span>{w.label.replace('시간', 'h').replace('주간', '7d')}</span><div><i className={w.remaining < 20 ? 'low' : ''} style={{ width: `${w.remaining}%` }} /></div><b>{w.remaining}%</b>
               </div>

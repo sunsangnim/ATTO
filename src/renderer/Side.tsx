@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AGENT_NAME, type AgentId, type AppState, type GitStatus, type Project, type Room, type Task, type TaskStatus } from '../core/types';
 import { Avatar } from './Avatar';
 import { Btn, Mark } from './Btn';
+import { GitRows } from './Skeleton';
 
 type Attempt = (fn: () => Promise<unknown>) => Promise<boolean>;
 interface Props { room: Room; project?: Project; agents: AgentId[]; avatars: AppState['avatars']; attempt: Attempt }
@@ -114,10 +115,12 @@ function Git({ project, attempt }: { project: Project; attempt: Attempt }) {
     // 비밀 파일로 보이는 것은 직접 골라야만 들어간다
     setPicked(new Set(next.files.filter((f) => !f.risky).map((f) => f.path)));
   }, [project.id]);
-  useEffect(() => { void attempt(load); }, [load, attempt]);
+  const [failed, setFailed] = useState(false);
+  const first = useCallback(async () => { setFailed(false); setFailed(!(await attempt(load))); }, [load, attempt]);
+  useEffect(() => { void first(); }, [first]);
   const act = async (fn: () => Promise<unknown>) => { setBusy(true); const ok = await attempt(fn); await attempt2(load); setBusy(false); return ok; };
   const attempt2 = (fn: () => Promise<unknown>) => fn().catch(() => {});
-  if (!s) return <p className="hint">…</p>;
+  if (!s) return failed ? <Btn icon={RefreshCw} label="다시 불러오기" onClick={first} /> : <GitRows />;
   if (!s.repo) return <div className="blank"><Btn icon={GitBranch} size={30} className="primary" label="git 시작하기" hint="변경 기록을 남기고 AI의 작업을 합칠 수 있어요" disabled={busy} onClick={() => act(() => git.init(project.id))} /></div>;
   const risky = s.files.filter((f) => f.risky && picked.has(f.path));
   return (

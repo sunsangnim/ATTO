@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AGENT_NAME, chatTarget, type AgentId, type AgentInfo, type AppState } from '../core/types';
 import { Avatar } from './Avatar';
 import { Btn } from './Btn';
+import { ModelRows, PickSkeleton } from './Skeleton';
 import { EFFORT, withModel } from './Settings';
 
 /** 지금 쓰는 모델. 고르지 않았으면 CLI의 기본 모델이다 */
@@ -30,6 +31,7 @@ export function Picker({ state, infos, agents, checking, meeting, refresh, onSet
     return () => document.removeEventListener('pointerdown', away);
   }, [open]);
 
+  if (!agents.length && checking) return <PickSkeleton />;
   if (!agents.length) return <Btn icon={UserCog} label="연결된 AI 없음" hint="설정 열기" onClick={onSettings} />;
   const everyone = meeting || target.length > 1;
   const list = agents.map((a) => infos.find((i) => i.agent === a)!);
@@ -92,7 +94,7 @@ export function Picker({ state, infos, agents, checking, meeting, refresh, onSet
                   const on = modelOf(state, i).found?.id === m.id && (meeting || (target.length === 1 && target[0] === i.agent));
                   return <button key={i.agent + m.id} type="button" aria-pressed={on} onClick={() => pick(i, m.id)}>{word && <Avatar who={i.agent} src={state.avatars[i.agent]} size={18} />}<span className="grow">{m.name}</span>{on && <Check size={16} aria-hidden />}</button>;
                 })}
-              {(word || shown !== 'all') && !rows.length && <small>{checking ? '…' : '모델이 없어요'}</small>}
+              {(word || shown !== 'all') && !rows.length && (checking ? <ModelRows /> : <small>모델이 없어요</small>)}
             </div>
           </div>
           {!word && info && setting && stops.length > 1 && (
