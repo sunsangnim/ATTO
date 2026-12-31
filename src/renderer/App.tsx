@@ -1,4 +1,4 @@
-import { ArrowUp, Check, CheckCheck, CircleHelp, FileText, Folder, FolderPlus, Gavel, Globe, Lightbulb, MessageCircle, MessagesSquare, Moon, Plus, RefreshCw, Server, Settings as Gear, Square, SquarePen, SquareTerminal, Sun, Swords, Trash2, UserCog, Users, X, type LucideIcon } from 'lucide-react';
+import { ArrowUp, Check, CheckCheck, CircleHelp, FileText, Folder, FolderPlus, Gavel, Globe, Layers, Lightbulb, MessageCircle, Moon, Plus, RefreshCw, Server, Settings as Gear, Square, SquarePen, SquareTerminal, Sun, Swords, Trash2, UserCog, Users, X, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Markdown from 'react-markdown';
 import remarkCjkFriendly from 'remark-cjk-friendly';
@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm';
 import { AGENTS, AGENT_NAME, type AgentId, type AgentLimit, type AppState, type Attachment, type Message, type Phase, type Request, type Room, type RoomSummary, type Upload } from '../core/types';
 import { Btn, Mark } from './Btn';
 import { Avatar, mediaUrl } from './Avatar';
+import { Nav } from './Nav';
 import { Picker } from './Picker';
 import { AppSkeleton, LimitBars, LimitRows } from './Skeleton';
 import { Side } from './Side';
@@ -33,6 +34,7 @@ export function App() {
   const [terminal, setTerminal] = useState(false);
   const { infos, checking, refresh } = useAgents();
   const [home, setHome] = useState<string | null>(null);
+  const [naming, setNaming] = useState<string | null>(null);
   const current = useRef<string | null>(null);
 
   const attempt = useCallback(async (fn: () => Promise<unknown>) => {
@@ -84,18 +86,14 @@ export function App() {
       <aside className="side">
         <div className="side-top">
           <Btn icon={SquarePen} label="새 대화" onClick={() => goHome(home)} />
+          <span className="grow" />
+          <Btn icon={Layers} label="그룹 만들기" hint="프로젝트를 끌어다 넣어요" onClick={() => attempt(async () => setNaming((await window.api.addGroup()).id))} />
           <Btn icon={FolderPlus} label="프로젝트 추가" onClick={() => attempt(async () => { const p = await window.api.addProject(); if (p) goHome(p.id); })} />
         </div>
-        <nav>
-          {[...state.projects, { id: null, name: '', path: '폴더 없는 대화' }].map((p) => (
-            <section key={p.id ?? 'none'}>
-              <header title={p.path}>{p.id ? <Folder size={14} aria-hidden /> : <MessagesSquare size={14} aria-label="폴더 없는 대화" />}<span className="grow">{p.name}</span><Btn icon={Plus} size={15} label={`${p.name || '폴더 없는 대화'}에 새로 쓰기`} onClick={() => goHome(p.id)} /></header>
-              {state.rooms.filter((r) => r.projectId === p.id).map((r) => (
-                <RoomItem key={r.id} room={r} active={r.id === room?.id} running={!!busy[r.id]?.running} waiting={requests.some((q) => q.roomId === r.id)} onOpen={() => open(r.id)} onDelete={() => remove(r.id)} />
-              ))}
-            </section>
-          ))}
-        </nav>
+        <Nav state={state} naming={naming} setNaming={setNaming} attempt={attempt} onNew={goHome}
+          alive={(r) => <Dot key={r.id} running={!!busy[r.id]?.running} waiting={requests.some((q) => q.roomId === r.id)} />}
+          onRemoved={(id) => { if (room?.projectId === id || (!room && home === id)) goHome(null); else if (home === id) setHome(null); }}
+          renderRoom={(r) => <RoomItem key={r.id} room={r} active={r.id === room?.id} running={!!busy[r.id]?.running} waiting={requests.some((q) => q.roomId === r.id)} onOpen={() => open(r.id)} onDelete={() => remove(r.id)} />} />
         <Limits agents={agents} expected={AGENTS.filter((a) => state.agents[a].enabled).length} checking={checking} avatars={state.avatars} onSettings={() => setSettings(true)} onError={setError} />
       </aside>
 
@@ -137,11 +135,13 @@ export function App() {
   );
 }
 
+const Dot = ({ running, waiting }: { running: boolean; waiting: boolean }) => (running || waiting) && <i className={waiting ? 'dot ask' : 'dot'} title={waiting ? '답을 기다려요' : '회의 중'} />;
+
 function RoomItem({ room, active, running, waiting, onOpen, onDelete }: { room: RoomSummary; active: boolean; running: boolean; waiting: boolean; onOpen: () => void; onDelete: () => void }) {
   const [sure, setSure] = useState(false);
   return (
     <div className={`room ${active ? 'active' : ''}`} onMouseLeave={() => setSure(false)}>
-      <button className="room-open" onClick={onOpen}>{(running || waiting) && <i className={waiting ? 'dot ask' : 'dot'} title={waiting ? '답을 기다려요' : '회의 중'} />}{room.title}</button>
+      <button className="room-open" onClick={onOpen}><Dot running={running} waiting={waiting} />{room.title}</button>
       {!running && <Btn icon={sure ? Trash2 : X} size={14} className={`room-del ${sure ? 'sure' : ''}`} label={sure ? '한 번 더 누르면 삭제' : '대화 삭제'} onClick={() => (sure ? onDelete() : setSure(true))} />}
     </div>
   );

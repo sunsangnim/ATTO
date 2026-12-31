@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
-import { AGENTS, AGENT_NAME, type AgentId, type AgentSetting, type AppState, type Attachment, type Project, type Room, type SshServer, type Upload } from './types';
+import { AGENTS, AGENT_NAME, type AgentId, type AgentSetting, type AppState, type Attachment, type Group, type Project, type Room, type SshServer, type Upload } from './types';
 
 const IMAGE = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
 const MAX_FILE = 25 * 1024 * 1024;
@@ -9,6 +9,8 @@ const ID = /^[0-9a-f-]{36}$/;
 
 export class Store {
   private projects: Project[] = [];
+  private groups: Group[] = [];
+  looseCollapsed = false;
   private avatars: AppState['avatars'] = {};
   agents: Record<AgentId, AgentSetting>;
   servers: SshServer[];
@@ -20,6 +22,8 @@ export class Store {
     for (const d of ['rooms', 'attachments', 'avatars', 'minutes', 'empty', 'worktrees', 'tools']) mkdirSync(join(root, d), { recursive: true });
     const settings = this.read(join(root, 'settings.json'));
     this.projects = settings?.projects ?? [];
+    this.groups = settings?.groups ?? [];
+    this.looseCollapsed = !!settings?.looseCollapsed;
     this.avatars = settings?.avatars ?? {};
     this.servers = settings?.servers ?? [];
     this.chatWith = settings?.chatWith ?? 'claude';
@@ -47,16 +51,20 @@ export class Store {
     renameSync(`${path}.tmp`, path);
   }
 
-  saveSettings() { this.write(join(this.root, 'settings.json'), { projects: this.projects, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme }); }
+  saveSettings() { this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, looseCollapsed: this.looseCollapsed, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme }); }
 
   state(): AppState {
-    const rooms = [...this.rooms.values()].map(({ messages: _m, tasks: _t, chrome: _c, ...r }) => r).sort((a, b) => b.updatedAt - a.updatedAt);
-    return { projects: this.projects, rooms, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme };
+    const projects = this.projects.filter((p) => !p.hidden);
+    const rooms = [...this.rooms.values()].filter((r) => !this.project(r.projectId)?.hidden).map(({ messages: _m, tasks: _t, chrome: _c, ...r }) => r).sort((a, b) => b.updatedAt - a.updatedAt);
+    return { projects, groups: this.groups, looseCollapsed: this.looseCollapsed, rooms, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme };
   }
 
   addProject(path: string): Project {
     const found = this.projects.find((p) => p.path.toLowerCase() === path.toLowerCase());
-    if (found) return found;
+    if (found) {
+      if (found.hidden) { delete found.hidden; this.saveSettings(); }
+      return found;
+    }
     const project = { id: randomUUID(), name: basename(path) || path, path };
     this.projects.push(project);
     this.saveSettings();
@@ -65,11 +73,73 @@ export class Store {
 
   project(id: string | null): Project | undefined { return this.projects.find((p) => p.id === id); }
 
+  private known(id: string): Project {
+    const p = this.project(id);
+    if (!p) throw new Error('프로젝트를 찾을 수 없어요');
+    return p;
+  }
+
+  setProject(id: string, p: { groupId?: string | null; collapsed?: boolean }) {
+    const project = this.known(id);
+    if (p.groupId !== undefined) {
+      if (p.groupId === null) delete project.groupId;
+      else project.groupId = this.group(p.groupId).id;
+    }
+    if (p.collapsed !== undefined) project.collapsed = !!p.collapsed;
+    this.saveSettings();
+  }
+
+  roomsOf(projectId: string): Room[] { return [...this.rooms.values()].filter((r) => r.projectId === projectId); }
+
+  /** 목록에서만 뺀다. 폴더와 대화는 남는다 */
+  hideProject(id: string) {
+    this.known(id).hidden = true;
+    this.saveSettings();
+  }
+
+  private group(id: string): Group {
+    const g = this.groups.find((x) => x.id === id);
+    if (!g) throw new Error('그룹을 찾을 수 없어요');
+    return g;
+  }
+
+  addGroup(): Group {
+    const g = { id: randomUUID(), name: '새 그룹' };
+    this.groups.push(g);
+    this.saveSettings();
+    return g;
+  }
+
+  setGroup(id: string, p: { name?: string; collapsed?: boolean }) {
+    const g = this.group(id);
+    if (p.name !== undefined) g.name = String(p.name).trim().slice(0, 40) || g.name;
+    if (p.collapsed !== undefined) g.collapsed = !!p.collapsed;
+    this.saveSettings();
+  }
+
+  /** 그룹만 푼다. 안에 있던 프로젝트는 그룹 밖으로 나온다 */
+  removeGroup(id: string) {
+    this.groups = this.groups.filter((g) => g.id !== id);
+    for (const p of this.projects) if (p.groupId === id) delete p.groupId;
+    this.saveSettings();
+  }
+
+  /** 새로 쓴 대화가 보이게 접힌 곳을 편다 */
+  private reveal(projectId: string | null) {
+    const p = this.project(projectId);
+    const g = this.groups.find((x) => x.id === p?.groupId);
+    if (p ? !p.collapsed && !g?.collapsed : !this.looseCollapsed) return;
+    if (p) p.collapsed = false; else this.looseCollapsed = false;
+    if (g) g.collapsed = false;
+    this.saveSettings();
+  }
+
   createRoom(projectId: string | null): Room {
     const now = Date.now();
     const room: Room = { id: randomUUID(), title: '새 대화', projectId: this.project(projectId)?.id ?? null, createdAt: now, updatedAt: now, messages: [], tasks: [] };
     this.rooms.set(room.id, room);
     this.saveRoom(room);
+    this.reveal(room.projectId);
     return room;
   }
 

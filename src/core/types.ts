@@ -49,7 +49,16 @@ export interface Request {
 export interface Answer { allow: boolean; always?: boolean; text?: string }
 export interface GitFile { path: string; code: string; risky: boolean }
 export interface GitStatus { repo: boolean; hasCommit: boolean; branch: string; remote: string; ahead: number; behind: number; upstream: boolean; files: GitFile[] }
-export interface Project { id: string; name: string; path: string }
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  groupId?: string;
+  collapsed?: boolean;
+  /** 목록에서 뺀 프로젝트. 같은 폴더를 다시 추가하면 대화와 함께 돌아온다 */
+  hidden?: boolean;
+}
+export interface Group { id: string; name: string; collapsed?: boolean }
 export interface Room {
   id: string;
   title: string;
@@ -67,6 +76,9 @@ export interface LimitWindow { label: string; remaining: number; resets: string 
 export interface AgentLimit { agent: AgentId; windows: LimitWindow[]; error?: string }
 export interface AppState {
   projects: Project[];
+  groups: Group[];
+  /** 폴더 없는 대화를 접었는지 */
+  looseCollapsed: boolean;
   rooms: RoomSummary[];
   avatars: Partial<Record<AgentId | 'user', string>>;
   agents: Record<AgentId, AgentSetting>;

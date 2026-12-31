@@ -179,6 +179,18 @@ function handlers() {
     emitState();
     return project;
   });
+  on('project:set', (id: string, p: { groupId?: string | null; collapsed?: boolean }) => { store.setProject(id, p); emitState(); });
+  on('project:remove', (id: string) => {
+    const rooms = store.roomsOf(id);
+    if (rooms.some((r) => running.has(r.id) || workers.get(r.id)?.active)) throw new Error('회의나 작업을 먼저 멈춰 주세요');
+    if (rooms.some((r) => r.tasks.some((t) => t.worktree))) throw new Error('아직 합치거나 버리지 않은 작업이 있어요');
+    if (terminals.has(id)) throw new Error('이 프로젝트의 터미널을 먼저 닫아 주세요');
+    store.hideProject(id);
+    emitState();
+  });
+  on('group:add', () => { const g = store.addGroup(); emitState(); return g; });
+  on('group:set', (id: string, p: { name?: string; collapsed?: boolean }) => { store.setGroup(id, p); emitState(); });
+  on('group:remove', (id: string) => { store.removeGroup(id); emitState(); });
   on('room:create', (projectId: string | null) => { const room = store.createRoom(projectId); emitState(); return room; });
   on('room:open', (id: string) => {
     const r = running.get(id);
@@ -213,7 +225,8 @@ function handlers() {
     store.saveSettings();
     emitState();
   });
-  on('prefs', (p: Partial<Pick<AppState, 'chatWith' | 'theme'>>) => {
+  on('prefs', (p: Partial<Pick<AppState, 'chatWith' | 'theme' | 'looseCollapsed'>>) => {
+    if (p.looseCollapsed !== undefined) store.looseCollapsed = !!p.looseCollapsed;
     if (p.chatWith && (p.chatWith === 'all' || AGENTS.includes(p.chatWith))) store.chatWith = p.chatWith;
     if (p.theme && ['system', 'light', 'dark'].includes(p.theme)) nativeTheme.themeSource = store.theme = p.theme;
     store.saveSettings();

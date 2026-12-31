@@ -30,6 +30,7 @@ export class Terminals {
     pty.onExit(() => { if (this.all.delete(info.id)) this.emit({ type: 'term-exit', id: info.id }); });
     return info;
   }
+  has(projectId: string) { return [...this.all.values()].some((t) => t.info.projectId === projectId); }
   write(id: string, data: string) { this.all.get(id)?.pty.write(data); }
   resize(id: string, cols: number, rows: number) {
     if (cols > 1 && rows > 0 && cols < 1000 && rows < 1000) this.all.get(id)?.pty.resize(Math.floor(cols), Math.floor(rows));

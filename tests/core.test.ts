@@ -122,6 +122,27 @@ describe('CLI 연결', () => {
 });
 
 describe('저장', () => {
+  it('프로젝트를 빼도 대화가 남고, 그룹과 접기를 기억한다', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aim-'));
+    dirs.push(dir);
+    const s = new Store(dir);
+    const p = s.addProject('C:\\시험\\가');
+    const g = s.addGroup();
+    s.setGroup(g.id, { name: ' 회사 ', collapsed: true });
+    s.setProject(p.id, { groupId: g.id, collapsed: true });
+    expect(new Store(dir).state()).toMatchObject({ groups: [{ name: '회사', collapsed: true }], projects: [{ groupId: g.id, collapsed: true }] });
+    // 새로 쓰면 접힌 곳이 펴진다
+    const r = s.createRoom(p.id);
+    expect(s.state()).toMatchObject({ groups: [{ collapsed: false }], projects: [{ collapsed: false }] });
+    s.hideProject(p.id);
+    expect(new Store(dir).state()).toMatchObject({ projects: [], rooms: [] });
+    expect(s.addProject('c:\\시험\\가').id).toBe(p.id);
+    expect(s.state().rooms.map((x) => x.id)).toEqual([r.id]);
+    s.removeGroup(g.id);
+    expect(s.state().groups).toEqual([]);
+    expect(s.state().projects[0].groupId).toBeUndefined();
+    expect(() => s.setProject(p.id, { groupId: 'x' })).toThrow('그룹');
+  });
   const dirs: string[] = [];
   afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
   it('다시 열어도 대화가 남고 첨부는 방 폴더 안에만 저장된다', () => {
