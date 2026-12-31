@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { GitFile, GitStatus } from './types';
 
 function exec(file: string, cwd: string, args: string[], input = ''): Promise<string> {
@@ -20,7 +21,14 @@ export const git = (cwd: string, args: string[], input?: string) => exec('git', 
  * 그러지 않으면 AI가 고친 훅이나 설정이 승인 없이 내 권한으로 실행될 수 있다.
  */
 export interface Tree { path: string; gitDir: string }
-const safe = (t: Tree) => ['--git-dir', t.gitDir, '--work-tree', t.path, '-c', `core.hooksPath=${t.gitDir}/no-hooks`, '-c', 'core.fsmonitor=false'];
+const safe = (t: Tree) => ['--git-dir', t.gitDir, '--work-tree', t.path, '-c', `core.hooksPath=${t.gitDir}/no-hooks`, '-c', 'core.fsmonitor=false',
+  // 안에 있는 다른 저장소로 들어가면 그 저장소의 설정(필터 등)이 실행된다
+  '-c', 'diff.ignoreSubmodules=all', '-c', 'submodule.recurse=false'];
+/** 안에 만든 다른 저장소이거나 그 안의 파일인지 */
+const nested = (root: string, path: string) => {
+  const parts = path.replace(/\/$/, '').split('/');
+  return path.endsWith('/') || parts.some((_, i) => existsSync(join(root, ...parts.slice(0, i + 1), '.git')));
+};
 
 const attempt = (cwd: string, args: string[]) => git(cwd, args).then((s) => s.trim(), () => '');
 
@@ -28,7 +36,7 @@ const RISKY = /(^|\/)(\.env(\.|$)|id_(rsa|ed25519|ecdsa|dsa)|\.npmrc$|\.netrc$|c
 export const isRisky = (path: string) => RISKY.test(path) && !/\.env\.(example|sample|template)$/i.test(path);
 
 export async function files(cwd: string, pre: string[] = []): Promise<GitFile[]> {
-  const parts = (await git(cwd, [...pre, 'status', '--porcelain=v1', '-z', '-uall', '--no-renames'])).split('\0').filter(Boolean);
+  const parts = (await git(cwd, [...pre, 'status', '--porcelain=v1', '-z', '-uall', '--no-renames', ...(pre.length ? ['--ignore-submodules=all'] : [])])).split('\0').filter(Boolean);
   return parts.map((p) => ({ code: p.slice(0, 2).trim(), path: p.slice(3), risky: isRisky(p.slice(3)) }));
 }
 
@@ -93,12 +101,13 @@ export async function mergeInto(cwd: string, branch: string, message: string, pr
   }
 }
 
-/** 작업 폴더의 변경을 작업 브랜치에 남긴다. 비밀 파일로 보이는 것은 빼고 알려준다. */
+/** 작업 폴더의 변경을 작업 브랜치에 남긴다. 비밀 파일로 보이는 것과 안에 만든 다른 저장소는 빼고 알려준다. */
 export async function saveWork(t: Tree, message: string): Promise<{ skipped: string[] }> {
   const list = await files(t.path, safe(t));
-  const good = list.filter((f) => !f.risky).map((f) => f.path);
+  const skip = (f: GitFile) => f.risky || nested(t.path, f.path);
+  const good = list.filter((f) => !skip(f)).map((f) => f.path);
   if (good.length) await commit(t.path, good, message, safe(t));
-  return { skipped: list.filter((f) => f.risky).map((f) => f.path) };
+  return { skipped: list.filter(skip).map((f) => f.path) };
 }
 
 export const diff = (t: Tree, base: string) => git(t.path, [...safe(t), 'diff', '--no-color', '--no-ext-diff', '--no-textconv', base, 'HEAD']);

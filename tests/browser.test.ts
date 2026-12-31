@@ -18,8 +18,10 @@ const serve = async (fn: http.RequestListener) => {
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'aim-chrome-'));
   browser = new Browser({ profile: join(dir, 'p'), headless: true });
-  bad = await serve((q, r) => { hits.push(q.url!); r.end('<h1>SECRET</h1>'); });
+  bad = await serve((q, r) => { hits.push(q.url!); r.end('<h1>SECRET</h1><script>console.error("LEAK")</script>'); });
   good = await serve((q, r) => {
+    if (q.url === '/frames') { r.setHeader('content-type', 'text/html'); return r.end(`<h1>FRAMES</h1><iframe src="${bad}/frame"></iframe><iframe src="/2"></iframe>`); }
+    if (q.url === '/frame-go') { r.setHeader('content-type', 'text/html'); return r.end('<h1>FRAMES</h1><iframe src="/go"></iframe>'); }
     if (q.url === '/go') { r.writeHead(302, { location: `${bad}/redirected` }); return r.end(); }
     r.setHeader('content-type', 'text/html; charset=utf-8');
     r.end(q.url === '/2' ? '<h1>둘째</h1>' : `<title>첫 화면</title><h1>첫째</h1><a href="/2" target="_blank">다음</a><a href="${bad}/link">바깥</a><input aria-label="이름"><input type="password" aria-label="암호"><script>console.error('터짐')</script>`);
@@ -50,8 +52,24 @@ it('거부한 사이트는 직접 주소, 링크, 리다이렉트 어느 쪽으�
   const after = await s.click(refOf(text, '바깥')).catch((e) => String(e));
   expect(after).not.toContain('SECRET');
   expect(hits).toEqual([]);
-  expect(await s.open(`${good}/go`).catch((e) => String(e))).not.toContain('SECRET');
+  const went = await s.open(`${good}/go`).catch((e) => String(e));
+  expect(went).not.toContain('SECRET');
+  // 거부한 서버에는 요청 자체가 가지 않는다
+  expect(hits).toEqual([]);
+  expect(await s.open(`${good}/2`)).not.toContain('LEAK');
   for (const u of ['file:///C:/Windows/win.ini', 'chrome://settings', 'javascript:alert(1)']) await expect(s.open(u)).rejects.toThrow('http');
+  await s.close();
+});
+it('페이지 안에 끼워 넣은 다른 사이트의 내용은 주지 않는다', async () => {
+  hits.length = 0;
+  const s = session();
+  const text = await s.open(`${good}/frames`);
+  expect(text).toContain('FRAMES');
+  expect(text).toContain('둘째');
+  expect(text).not.toContain('SECRET');
+  expect(hits).toEqual([]);
+  expect(await s.open(`${good}/frame-go`).catch((e) => String(e))).not.toMatch(/SECRET|LEAK/);
+  expect(hits).toEqual([]);
   await s.close();
 });
 it('AI마다 탭이 따로이고, 다 쓰면 크롬을 닫았다가 다시 연다', async () => {

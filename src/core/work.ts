@@ -75,7 +75,7 @@ export class Worker {
       abort.signal.throwIfAborted();
       t.summary = await ctx.ask(t.assignee, this.prompt(t, note), t.worktree!, true, abort.signal);
       const { skipped } = await git.saveWork(tree(t), t.title);
-      if (skipped.length) ctx.say('system', `비밀 파일로 보여서 결과에서 뺐어요: ${skipped.join(', ')}`);
+      if (skipped.length) ctx.say('system', `비밀 파일이거나 안에 만든 다른 저장소라서 결과에서 뺐어요: ${skipped.join(', ')}`);
       ctx.say(t.assignee, `**${t.title}** 작업을 마쳤어요.\n\n${t.summary}`);
       const changes = await git.diff(tree(t), t.base!);
       const reviewer = ctx.agents().find((a) => a !== t.assignee && !ctx.room.tasks.some((x) => x.assignee === a && x.status === 'running')) ?? ctx.agents().find((a) => a !== t.assignee);

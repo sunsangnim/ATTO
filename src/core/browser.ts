@@ -44,8 +44,9 @@ export class Browser {
       let page: Page | undefined;
       let main = true;
       try { page = req.frame().page(); main = req.frame() === page.mainFrame(); } catch { /* 아직 탭에 붙지 않은 새 창 */ }
-      if (!main) return route.continue();
       const s = [...this.sessions].find((x) => x.owns(page));
+      // 페이지에 끼워 넣은 사이트는 묻지 않고, 이미 허락한 곳만 연다
+      if (!main) return (s && (await s.granted(req.url())) ? route.continue() : route.abort('blockedbyclient')).catch(() => {});
       if (s && (await s.allowed(req.url()))) return route.continue().catch(() => {});
       return route.abort('blockedbyclient').catch(() => {});
     });
@@ -81,13 +82,48 @@ export class BrowserSession {
     return known;
   }
 
+  /** 묻지 않고, 이미 허락한 사이트인지만 본다. about:, data: 같은 내부 주소는 통과한다 */
+  async granted(url: string): Promise<boolean> {
+    return !isWeb(url) || ((await this.origins.get(originOf(url))) ?? false);
+  }
+  /** 앞에서 막지 못한 것이 있을 때를 위해, 내용을 넘기기 전에 끼워 넣은 화면까지 다시 확인한다 */
+  private async checkFrames(p: Page) {
+    for (const f of p.frames()) {
+      if (await this.granted(f.url())) continue;
+      await this.wipe(p);
+      throw new Error('허락받지 않은 사이트가 페이지 안에 들어 있어서 닫았어요');
+    }
+  }
+
   private async tab(): Promise<Page> {
     if (this.page && !this.page.isClosed()) return this.page;
     this.page = await this.browser.newPage();
+    await this.guard(this.page);
     this.page.setDefaultTimeout(10_000);
     this.page.on('console', (m) => { if (m.type() === 'error') this.log(m.text()); });
     this.page.on('pageerror', (e) => this.log(e.message));
     return this.page;
+  }
+  /** 리다이렉트는 playwright의 route를 거치지 않아서, 크롬에서 직접 한 단계씩 멈춰 확인한다 */
+  private async guard(p: Page) {
+    const cdp = await p.context().newCDPSession(p);
+    const main = (await cdp.send('Page.getFrameTree')).frameTree.frame.id;
+    cdp.on('Fetch.requestPaused', (e) => {
+      const ok = e.frameId === main ? this.allowed(e.request.url) : this.granted(e.request.url);
+      void ok.catch(() => false).then((yes) => (yes
+        ? cdp.send('Fetch.continueRequest', { requestId: e.requestId })
+        : cdp.send('Fetch.failRequest', { requestId: e.requestId, errorReason: 'BlockedByClient' }))).catch(() => {});
+    });
+    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document' }] });
+  }
+  /** 허락받지 않은 곳에서 나온 콘솔 기록까지 지우고 빈 화면으로 돌린다 */
+  private async wipe(p: Page) {
+    // 막힌 직후에는 크롬의 오류 화면이 뒤늦게 열리며 이동이 끊길 수 있다
+    for (let i = 0; i < 5; i++) {
+      await p.waitForTimeout(150);
+      if (await p.goto('about:blank').then(() => true, () => false)) break;
+    }
+    this.logs = [];
   }
   private log(t: string) { this.logs.push(t.slice(0, 300)); this.logs = this.logs.slice(-20); }
 
@@ -96,11 +132,12 @@ export class BrowserSession {
     await p.waitForTimeout(400);
     await Promise.all(this.origins.values());
     await p.waitForLoadState('domcontentloaded', { timeout: 20_000 }).catch(() => {});
-    if (p.url().startsWith('chrome-error:')) throw new Error('페이지를 열지 못했어요');
+    if (p.url().startsWith('chrome-error:')) { await this.wipe(p); throw new Error('페이지를 열지 못했어요'); }
     if (!(await this.allowed(p.url()))) {
-      await p.goto('about:blank');
+      await this.wipe(p);
       throw new Error('사용자가 이 사이트를 거부했어요. 우회하지 마');
     }
+    await this.checkFrames(p);
   }
 
   async open(url: string): Promise<string> {
@@ -108,7 +145,7 @@ export class BrowserSession {
     if (!(await this.allowed(url))) throw new Error('사용자가 이 사이트를 거부했어요. 우회하지 마');
     const p = await this.tab();
     this.logs = [];
-    await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch((e) => { throw new Error(`페이지를 열지 못했어요: ${(e as Error).message.split('\n')[0]}`); });
+    await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(async (e) => { await this.wipe(p); throw new Error(`페이지를 열지 못했어요: ${(e as Error).message.split('\n')[0]}`); });
     return this.read();
   }
 
@@ -116,6 +153,7 @@ export class BrowserSession {
     const p = await this.tab();
     await this.settle(p);
     const tree = await p.ariaSnapshot({ mode: 'ai' });
+    await this.checkFrames(p);
     return `주소: ${p.url()}\n제목: ${await p.title()}\n${this.logs.length ? `콘솔 오류:\n${this.logs.join('\n')}\n` : ''}\n${tree}`;
   }
 
@@ -141,7 +179,9 @@ export class BrowserSession {
   async screenshot(): Promise<Screenshot> {
     const p = await this.tab();
     await this.settle(p);
-    return { data: await p.screenshot({ type: 'png' }), url: p.url() };
+    const data = await p.screenshot({ type: 'png' });
+    await this.checkFrames(p);
+    return { data, url: p.url() };
   }
   async close() {
     await this.page?.close().catch(() => {});

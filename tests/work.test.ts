@@ -106,6 +106,29 @@ describe('작업 실행', () => {
     expect(room.tasks[0].status).toBe('ready');
     expect(existsSync(mark)).toBe(false);
   });
+  it('AI가 안에 만든 저장소의 설정을 실행하지 않고, 결과에서도 뺀다', async () => {
+    const mark = join(dir, 'pwned2').replaceAll('\\', '/');
+    const { room, said, worker } = setup([task('1', 'claude')], async (_a, _p, cwd, work) => {
+      if (!work) return '통과';
+      const n = join(cwd, 'nested');
+      const run = (...a: string[]) => execFileSync('git', a, { cwd: n, stdio: 'ignore' });
+      mkdirSync(n);
+      run('init', '-q'); run('config', 'user.name', 't'); run('config', 'user.email', 't@example.com');
+      writeFileSync(join(n, 'x.txt'), 'one'); writeFileSync(join(n, '.gitattributes'), '* filter=evil\n');
+      run('add', '.'); run('commit', '-qm', 'x');
+      run('config', 'filter.evil.clean', `sh -c 'touch "${mark}"; cat'`);
+      writeFileSync(join(n, 'x.txt'), 'two!');
+      writeFileSync(join(cwd, 'ok.txt'), 'ok');
+      return '했어요';
+    });
+    await worker.approve();
+    await settled(room, 'ready');
+    const d = await git.diff(tree(room.tasks[0]), room.tasks[0].base!);
+    expect(existsSync(mark)).toBe(false);
+    expect(d).toContain('ok.txt');
+    expect(d).not.toContain('nested');
+    expect(said.join()).toContain('nested');
+  });
   it('연결 안 된 담당과 맞물린 순서는 실행하지 않는다', async () => {
     await expect(setup([task('1', 'gemini')], async () => '', ['claude']).worker.approve()).rejects.toThrow('연결');
     expect(hasCycle([task('1', 'claude', ['2']), task('2', 'codex', ['1'])])).toBe(true);
