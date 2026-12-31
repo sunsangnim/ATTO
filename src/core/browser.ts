@@ -30,7 +30,10 @@ export class Browser {
     await this.closing;
     mkdirSync(this.o.profile, { recursive: true });
     const c = await chromium.launchPersistentContext(this.o.profile, {
-      channel: 'chrome', headless: !!this.o.headless, viewport: null, acceptDownloads: false, args: this.o.args?.() ?? [],
+      channel: 'chrome', headless: !!this.o.headless, viewport: null, acceptDownloads: false, 
+      // iframe이 다른 프로세스로 나뉘면 뜨자마자 하는 이동을 놓칠 수 있어서 한 프로세스에서 돌린다.
+      // 로그인 정보가 없는 앱 전용 프로필이라 프로세스 분리보다 승인 검사를 빠짐없이 하는 쪽을 택한다
+      args: ['--disable-site-isolation-trials', ...(this.o.args?.() ?? [])],
     }).catch((e) => { this.context = undefined; throw new Error(`크롬을 열지 못했어요: ${(e as Error).message.split('\n')[0]}`); });
     c.on('close', () => { this.context = undefined; });
     // 새 탭으로 여는 링크도 같은 탭에서 열어 승인 검사를 거치게 한다
@@ -68,7 +71,15 @@ export class BrowserSession {
   private page?: Page;
   private opening?: Promise<Page>;
   /** 허락받지 않은 곳에 들른 적이 있는지. 다시 돌아와도 내용을 넘기지 않는다 */
-  private tainted = false;
+  private taint = 0;
+  private seen = 0;
+  private queue: Promise<unknown> = Promise.resolve();
+  /** 한 탭의 동작은 순서대로 한다. 겹치면 한쪽의 정리가 다른 쪽의 검사를 지울 수 있다 */
+  private inTurn<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(fn, fn);
+    this.queue = next.catch(() => {});
+    return next;
+  }
   private origins = new Map<string, Promise<boolean>>();
   private logs: string[] = [];
   constructor(private browser: Browser, private permit: Permit) {}
@@ -92,7 +103,7 @@ export class BrowserSession {
   /** 앞에서 막지 못한 것이 있을 때를 위해, 내용을 넘기기 전에 끼워 넣은 화면까지 다시 확인한다 */
   private async checkFrames(p: Page) {
     const bad = await Promise.all(p.frames().map(async (f) => !(await this.granted(f.url()))));
-    if (this.tainted || bad.includes(true)) {
+    if (this.taint !== this.seen || bad.includes(true)) {
       await this.wipe(p);
       throw new Error('허락받지 않은 사이트가 페이지 안에 들어 있어서 닫았어요');
     }
@@ -109,7 +120,7 @@ export class BrowserSession {
     try {
       await this.guard(p, p);
       p.on('framenavigated', (f) => {
-        void this.granted(f.url()).then((ok) => { if (!ok) this.tainted = true; });
+        void this.granted(f.url()).then((ok) => { if (!ok) this.taint++; });
         // 다른 프로세스로 옮겨 간 iframe은 따로 붙어야 이후 이동을 막을 수 있다
         if (f !== p.mainFrame()) void this.guard(p, f).catch(() => {});
       });
@@ -136,12 +147,15 @@ export class BrowserSession {
   /** 허락받지 않은 곳에서 나온 콘솔 기록까지 지우고 빈 화면으로 돌린다 */
   private async wipe(p: Page) {
     // 막힌 직후에는 크롬의 오류 화면이 뒤늦게 열리며 이동이 끊길 수 있다
-    for (let i = 0; i < 5; i++) {
+    let clean = false;
+    for (let i = 0; i < 5 && !clean; i++) {
       await p.waitForTimeout(150);
-      if (await p.goto('about:blank').then(() => true, () => false)) break;
+      clean = await p.goto('about:blank').then(() => true, () => false);
     }
+    // 비우지 못하면 탭을 버린다. 다음 동작은 새 탭에서 한다
+    if (!clean) await p.close().catch(() => {});
     this.logs = [];
-    this.tainted = false;
+    this.seen = this.taint;
   }
   private log(t: string) { this.logs.push(t.slice(0, 300)); this.logs = this.logs.slice(-20); }
 
@@ -158,16 +172,18 @@ export class BrowserSession {
     await this.checkFrames(p);
   }
 
-  async open(url: string): Promise<string> {
+  open(url: string): Promise<string> { return this.inTurn(() => this.doOpen(url)); }
+  private async doOpen(url: string): Promise<string> {
     if (!isWeb(url)) throw new Error('http, https 주소만 열 수 있어요');
     if (!(await this.allowed(url))) throw new Error('사용자가 이 사이트를 거부했어요. 우회하지 마');
     const p = await this.tab();
     this.logs = [];
     await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(async (e) => { await this.wipe(p); throw new Error(`페이지를 열지 못했어요: ${(e as Error).message.split('\n')[0]}`); });
-    return this.read();
+    return this.doRead();
   }
 
-  async read(): Promise<string> {
+  read(): Promise<string> { return this.inTurn(() => this.doRead()); }
+  private async doRead(): Promise<string> {
     const p = await this.tab();
     await this.settle(p);
     const tree = await p.ariaSnapshot({ mode: 'ai' });
@@ -179,22 +195,25 @@ export class BrowserSession {
     if (!/^\w+$/.test(ref)) throw new Error('ref는 화면 내용에 나온 값이어야 해요');
     return p.locator(`aria-ref=${ref}`);
   }
-  async click(ref: string): Promise<string> {
+  click(ref: string): Promise<string> { return this.inTurn(() => this.doClick(ref)); }
+  private async doClick(ref: string): Promise<string> {
     const p = await this.tab();
     await this.settle(p);
     await this.target(p, ref).click();
-    return this.read();
+    return this.doRead();
   }
-  async type(ref: string, text: string, submit: boolean): Promise<string> {
+  type(ref: string, text: string, submit: boolean): Promise<string> { return this.inTurn(() => this.doType(ref, text, submit)); }
+  private async doType(ref: string, text: string, submit: boolean): Promise<string> {
     const p = await this.tab();
     await this.settle(p);
     const t = this.target(p, ref);
     if ((await t.getAttribute('type'))?.toLowerCase() === 'password') throw new Error('비밀번호 칸에는 입력할 수 없어요');
     await t.fill(text);
     if (submit) await t.press('Enter');
-    return this.read();
+    return this.doRead();
   }
-  async screenshot(): Promise<Screenshot> {
+  screenshot(): Promise<Screenshot> { return this.inTurn(() => this.doScreenshot()); }
+  private async doScreenshot(): Promise<Screenshot> {
     const p = await this.tab();
     await this.settle(p);
     const data = await p.screenshot({ type: 'png' });

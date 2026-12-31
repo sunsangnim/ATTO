@@ -23,6 +23,8 @@ beforeAll(async () => {
     if (q.url === '/frames') { r.setHeader('content-type', 'text/html'); return r.end(`<h1>FRAMES</h1><iframe src="${bad}/frame"></iframe><iframe src="/2"></iframe>`); }
     if (q.url === '/frame-go') { r.setHeader('content-type', 'text/html'); return r.end('<h1>FRAMES</h1><iframe src="/go"></iframe>'); }
     if (q.url === '/oopif') { r.setHeader('content-type', 'text/html'); return r.end(`<h1>OUT</h1><iframe src="${good.replace('127.0.0.1', 'localhost')}/later"></iframe>`); }
+    if (q.url === '/fast') { r.setHeader('content-type', 'text/html'); return r.end(`<h1>OUT</h1>${`<iframe src="${good.replace('127.0.0.1', 'localhost')}/now"></iframe>`.repeat(5)}`); }
+    if (q.url === '/now') { r.setHeader('content-type', 'text/html'); return r.end('<script>location.href = "/go"</script>'); }
     if (q.url === '/later') { r.setHeader('content-type', 'text/html'); return r.end('<p>later</p><script>setTimeout(() => { location.href = "/go"; }, 600)</script>'); }
     if (q.url === '/go') { r.writeHead(302, { location: `${bad}/redirected` }); return r.end(); }
     r.setHeader('content-type', 'text/html; charset=utf-8');
@@ -83,6 +85,15 @@ it('다른 프로세스에서 도는 iframe이 나중에 옮겨 가도 막는다
   await s.open(`${good}/oopif`);
   await new Promise((r) => setTimeout(r, 1500));
   expect(await s.read().catch((e) => String(e))).not.toMatch(/SECRET|LEAK/);
+  expect(hits).toEqual([]);
+  await s.close();
+});
+it('iframe이 뜨자마자 옮겨 가도 요청이 나가지 않는다', async () => {
+  hits.length = 0;
+  const other = good.replace('127.0.0.1', 'localhost');
+  const s = browser.session(async (o) => o === good || o === other);
+  await s.open(`${other}/2`);
+  for (let i = 0; i < 3; i++) expect(await s.open(`${good}/fast`).catch((e) => String(e))).not.toMatch(/SECRET|LEAK/);
   expect(hits).toEqual([]);
   await s.close();
 });
