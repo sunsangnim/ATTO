@@ -8,6 +8,7 @@ import { AGENTS, AGENT_NAME, type AgentId, type AgentLimit, type AppState, type 
 import { Btn, Mark } from './Btn';
 import { Avatar, mediaUrl } from './Avatar';
 import { greeting } from './greeting';
+import icon from '../../build/icon.png';
 import { FolderPicker } from './FolderPicker';
 import { Mic } from './Mic';
 import { Nav } from './Nav';
@@ -110,7 +111,7 @@ export function App() {
         {!room ? (
           <div className="home">
             <div className="hello">
-              <p className="brand"><b>ATTO</b><span>엣또</span><i lang="en">AI Talk Together On</i></p>
+              <p className="brand"><img src={icon} alt="" />ATTO</p>
               <h1>{hello}</h1>
             </div>
             <Composer key="home" focusOn={home} running={false} picker={picker} onSend={start} onError={setError}
