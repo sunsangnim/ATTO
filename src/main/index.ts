@@ -8,10 +8,12 @@ import { readLimit } from '../core/limits';
 import * as git from '../core/git';
 import { agentInfo, openLogin } from '../core/info';
 import { chat, meeting } from '../core/meeting';
+import { Browser } from '../core/browser';
 import { Store } from '../core/store';
 import { openTools, sshArgs, sshRun, type Gate } from '../core/tools';
 import { AGENTS, AGENT_NAME, type AgentId, type AgentInfo, type AgentSetting, type Answer, type AppEvent, type Attachment, type Phase, type Request, type Room, type SshServer, type Task, type Upload } from '../core/types';
-import { Worker } from '../core/work';
+import { tree, Worker } from '../core/work';
+import { Terminals } from './terminals';
 
 if (process.env.AI_MEETING_DATA) app.setPath('userData', process.env.AI_MEETING_DATA);
 protocol.registerSchemesAsPrivileged([{ scheme: 'media', privileges: { standard: true, secure: true } }]);
@@ -22,10 +24,20 @@ interface Running { abort: AbortController; typing: AgentId[]; phase: Phase | nu
 const running = new Map<string, Running>();
 
 const emit = (e: AppEvent) => { if (win && !win.isDestroyed()) win.webContents.send('event', e); };
+const terminals = new Terminals(emit);
+let browser: Browser;
+/** 테스트 창을 특정 모니터에만 띄울 때 쓴다 */
+function testArea() {
+  const label = process.env.AI_MEETING_DISPLAY;
+  const area = label && screen.getAllDisplays().find((d) => d.label.includes(label))?.workArea;
+  if (label && !area) throw new Error(`모니터를 찾지 못했어요: ${label}`);
+  return area || null;
+}
 const emitState = () => emit({ type: 'state', state: store.state() });
 
 function notify(title: string, body: string) {
-  if (win?.isFocused() || !Notification.isSupported()) return;
+  // 시험할 때는 사용자에게 알림을 띄우지 않는다
+  if (process.env.AI_MEETING_DISPLAY || win?.isFocused() || !Notification.isSupported()) return;
   const n = new Notification({ title, body });
   n.on('click', () => { win?.show(); win?.focus(); });
   n.show();
@@ -47,7 +59,7 @@ function record(r: Omit<Request, 'id'>, a: Answer) {
   const room = store.room(r.roomId);
   const add = (from: AgentId | 'user' | 'system', text: string) => room.messages.push({ id: randomUUID(), from, text, at: Date.now() });
   if (r.kind === 'question') { add(r.agent, r.text); if (a.allow) add('user', a.text ?? ''); }
-  else add('system', `${a.allow ? '허용' : '거부'} · ${AGENT_NAME[r.agent]} · ${r.kind === 'ssh' ? r.where : 'PC'}: ${r.text}`);
+  else add('system', `${a.allow ? '허용' : '거부'} · ${AGENT_NAME[r.agent]} · ${r.kind === 'ssh' ? r.where : r.kind === 'site' ? '크롬' : 'PC'}: ${r.text}`);
   update(room);
 }
 const gate: Gate = (r, signal) => new Promise((resolve) => {
@@ -70,14 +82,25 @@ const gate: Gate = (r, signal) => new Promise((resolve) => {
   notify(r.kind === 'question' ? '질문이 있어요' : '승인이 필요해요', r.text.slice(0, 120));
 });
 
-async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: string; attachments: Attachment[]; signal: AbortSignal; tools: boolean; work: boolean }) {
+async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: string; attachments: Attachment[]; signal: AbortSignal; tools: boolean; work: boolean; chrome?: boolean }) {
   const common = { prompt: o.prompt, cwd: o.cwd, attachments: o.attachments, attachmentDir: store.attachmentDir(o.room.id), signal: o.signal, setting: store.agents[agent], work: o.work };
-  if (!o.tools) return ask(agent, common);
+  const { room } = o;
+  // 검토처럼 도구 없이 부르는 호출에는 크롬도 주지 않는다
+  const chrome = !!room.chrome && o.chrome !== false;
+  if (!o.tools && !chrome) return ask(agent, common);
+  const session = chrome ? browser.session(async (origin) =>
+    (await gate({ roomId: room.id, agent, kind: 'site', text: origin, where: '앱 전용 크롬' }, o.signal)).allow) : undefined;
+  const share = (png: Buffer, caption: string) => {
+    const attachments = store.attach(room.id, [{ name: '캡처.png', data: new Uint8Array(png).buffer }]);
+    room.messages.push({ id: randomUUID(), from: agent, text: caption, at: Date.now(), attachments });
+    update(room);
+  };
   const tools = await openTools({
+    commands: o.tools, browser: session, share,
     roomId: o.room.id, agent, cwd: o.cwd, work: o.work, servers: store.servers, gate, signal: o.signal,
     dir: join(store.root, 'tools'), runtime: { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } },
   });
-  try { return await ask(agent, { ...common, tools: tools.link }); } finally { tools.close(); }
+  try { return await ask(agent, { ...common, tools: tools.link }); } finally { tools.close(); await session?.close(); }
 }
 
 const update = (room: Room) => { store.saveRoom(room); emit({ type: 'room', room }); emitState(); };
@@ -91,11 +114,11 @@ function worker(roomId: string): Worker {
   const project = store.project(room.projectId);
   if (!project) throw new Error('프로젝트 폴더가 연결된 대화방에서만 실행할 수 있어요');
   const w = new Worker({
-    room, repo: project.path, worktrees: join(store.root, 'worktrees'), agents: active, notify,
+    room, repo: project.path, worktrees: join(store.root, 'worktrees'), agents: active, notify, chrome: () => !!room.chrome,
     changed: () => update(room),
     say: (from, text, error) => { room.messages.push({ id: randomUUID(), from, text, at: Date.now(), error }); update(room); },
     ask: (agent, prompt, cwd, work, signal) =>
-      askAgent(agent, { room, prompt, cwd, signal, work, tools: work, attachments: room.messages.flatMap((m) => m.attachments ?? []).slice(-10) }),
+      askAgent(agent, { room, prompt, cwd, signal, work, tools: work, chrome: work, attachments: room.messages.flatMap((m) => m.attachments ?? []).slice(-10) }),
   });
   workers.set(roomId, w);
   return w;
@@ -126,7 +149,7 @@ function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' |
       const agents = active();
       if (!agents.length) throw new Error('연결된 AI가 없어요. 설정에서 AI를 연결해 주세요');
       const ctx = {
-        room, changed, busy, agents, tools, signal: state.abort.signal, hasProject: !!project,
+        room, changed, busy, agents, tools, chrome: !!room.chrome, signal: state.abort.signal, hasProject: !!project,
         ask: (agent: AgentId, i: { prompt: string; cwd: string; attachments: Attachment[] }) =>
           askAgent(agent, { room, prompt: i.prompt, cwd: i.cwd, attachments: i.attachments, signal: state.abort.signal, tools, work: false }),
         cwd: project?.path ?? join(store.root, 'empty'), attachmentDir: store.attachmentDir(roomId),
@@ -167,6 +190,16 @@ function handlers() {
     store.deleteRoom(id);
     emitState();
   });
+  on('room:chrome', (id: string, on: boolean) => { const room = store.room(id); room.chrome = !!on; update(room); });
+  on('term:open', (projectId: string | null, shell: 'pwsh' | 'bash') => {
+    const p = store.project(projectId);
+    if (p && !existsSync(p.path)) throw new Error(`프로젝트 폴더가 없어요: ${p.path}`);
+    return terminals.open(p?.id ?? null, p?.path ?? app.getPath('home'), shell === 'bash' ? 'bash' : 'pwsh');
+  });
+  on('term:ready', (id: string) => terminals.ready(id));
+  on('term:write', (id: string, data: string) => terminals.write(id, data));
+  on('term:resize', (id: string, cols: number, rows: number) => terminals.resize(id, cols, rows));
+  on('term:close', (id: string) => terminals.close(id));
   on('send', send);
   on('stop', (id: string) => running.get(id)?.abort.abort());
   on('requests', () => [...requests.values()].map((r) => r.request));
@@ -221,7 +254,7 @@ function handlers() {
   on('task:diff', (roomId: string, id: string) => {
     const t = worker(roomId).task(id);
     if (!t.worktree || !t.base) throw new Error('아직 바뀐 내용이 없어요');
-    return git.diff(t.worktree, t.base);
+    return git.diff(tree(t), t.base);
   });
 
   const repo = (projectId: string) => {
@@ -243,10 +276,7 @@ function handlers() {
 }
 
 function createWindow() {
-  // 테스트 창을 특정 모니터에만 띄울 때 쓴다
-  const label = process.env.AI_MEETING_DISPLAY;
-  const area = label && screen.getAllDisplays().find((d) => d.label.includes(label))?.workArea;
-  if (label && !area) throw new Error(`모니터를 찾지 못했어요: ${label}`);
+  const area = testArea();
   win = new BrowserWindow({
     ...(area ? { x: area.x + 40, y: area.y + 40 } : {}),
     width: 1280, height: 820, minWidth: 900, minHeight: 600, title: 'AI 회의', backgroundColor: '#f4f5f7', autoHideMenuBar: true,
@@ -273,9 +303,10 @@ else {
       const ok = ['attachments', 'avatars'].some((d) => path.startsWith(join(store.root, d) + sep));
       return ok ? net.fetch(pathToFileURL(path).href) : new Response(null, { status: 403 });
     });
+    browser = new Browser({ profile: join(store.root, 'chrome-profile'), args: () => { const a = testArea(); return a ? [`--window-position=${a.x + 200},${a.y + 120}`, '--window-size=1100,800'] : []; } });
     void refreshInfo();
     handlers();
     createWindow();
   });
-  app.on('window-all-closed', () => { for (const r of running.values()) r.abort.abort(); for (const w of workers.values()) w.stopAll(); app.quit(); });
+  app.on('window-all-closed', () => { for (const r of running.values()) r.abort.abort(); for (const w of workers.values()) w.stopAll(); terminals.closeAll(); void browser.closeAll().finally(() => app.quit()); });
 }

@@ -1,0 +1,66 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { Browser } from '../src/core/browser';
+
+let dir: string, browser: Browser, good: string, bad: string;
+const hits: string[] = [];
+const servers: http.Server[] = [];
+const serve = async (fn: http.RequestListener) => {
+  const s = http.createServer(fn);
+  servers.push(s);
+  await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+  return `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+};
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'aim-chrome-'));
+  browser = new Browser({ profile: join(dir, 'p'), headless: true });
+  bad = await serve((q, r) => { hits.push(q.url!); r.end('<h1>SECRET</h1>'); });
+  good = await serve((q, r) => {
+    if (q.url === '/go') { r.writeHead(302, { location: `${bad}/redirected` }); return r.end(); }
+    r.setHeader('content-type', 'text/html; charset=utf-8');
+    r.end(q.url === '/2' ? '<h1>둘째</h1>' : `<title>첫 화면</title><h1>첫째</h1><a href="/2" target="_blank">다음</a><a href="${bad}/link">바깥</a><input aria-label="이름"><input type="password" aria-label="암호"><script>console.error('터짐')</script>`);
+  });
+});
+afterAll(async () => { await browser.closeAll(); for (const s of servers) s.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
+
+const refOf = (text: string, name: string) => text.match(new RegExp(`"${name}"[^\\n]*\\[ref=(\\w+)\\]`))![1];
+const session = (asked: string[] = []) => browser.session(async (o) => { asked.push(o); return o === good; });
+
+it('승인한 사이트를 열고, 누르고, 입력한다', async () => {
+  const asked: string[] = [];
+  const s = session(asked);
+  const text = await s.open(good);
+  expect(text).toContain('첫 화면');
+  expect(text).toContain('터짐');
+  expect(await s.type(refOf(text, '이름'), '가나', false)).toContain('가나');
+  await expect(s.type(refOf(await s.read(), '암호'), 'x', false)).rejects.toThrow('비밀번호');
+  expect((await s.screenshot()).data.subarray(1, 4).toString()).toBe('PNG');
+  expect(await s.click(refOf(await s.read(), '다음'))).toContain('둘째');
+  expect(asked).toEqual([good]);
+  await s.close();
+});
+it('거부한 사이트는 직접 주소, 링크, 리다이렉트 어느 쪽으로도 내용을 주지 않는다', async () => {
+  const s = session();
+  await expect(s.open(bad)).rejects.toThrow('거부');
+  const text = await s.open(good);
+  const after = await s.click(refOf(text, '바깥')).catch((e) => String(e));
+  expect(after).not.toContain('SECRET');
+  expect(hits).toEqual([]);
+  expect(await s.open(`${good}/go`).catch((e) => String(e))).not.toContain('SECRET');
+  for (const u of ['file:///C:/Windows/win.ini', 'chrome://settings', 'javascript:alert(1)']) await expect(s.open(u)).rejects.toThrow('http');
+  await s.close();
+});
+it('AI마다 탭이 따로이고, 다 쓰면 크롬을 닫았다가 다시 연다', async () => {
+  const [a, b] = [session(), session()];
+  await Promise.all([a.open(good), b.open(`${good}/2`)]);
+  expect(await a.read()).toContain('첫째');
+  expect(await b.read()).toContain('둘째');
+  await a.close(); await b.close();
+  const c = session();
+  expect(await c.open(good)).toContain('첫째');
+  await c.close();
+});

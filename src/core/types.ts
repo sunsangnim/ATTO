@@ -25,6 +25,8 @@ export interface Task {
   status: TaskStatus;
   worktree?: string;
   branch?: string;
+  /** 작업 폴더의 진짜 git 폴더. 작업 폴더 밖에 있다 */
+  gitDir?: string;
   /** 작업을 시작한 커밋. diff의 기준 */
   base?: string;
   summary?: string;
@@ -40,7 +42,7 @@ export interface Request {
   id: string;
   roomId: string;
   agent: AgentId;
-  kind: 'command' | 'ssh' | 'question';
+  kind: 'command' | 'ssh' | 'question' | 'site';
   text: string;
   where: string;
 }
@@ -56,8 +58,11 @@ export interface Room {
   updatedAt: number;
   messages: Message[];
   tasks: Task[];
+  /** AI가 크롬을 쓸 수 있는 방 */
+  chrome?: boolean;
 }
-export type RoomSummary = Omit<Room, 'messages' | 'tasks'>;
+export interface TerminalInfo { id: string; projectId: string | null; shell: 'pwsh' | 'bash' }
+export type RoomSummary = Omit<Room, 'messages' | 'tasks' | 'chrome'>;
 export interface LimitWindow { label: string; remaining: number; resets: string }
 export interface AgentLimit { agent: AgentId; windows: LimitWindow[]; error?: string }
 export interface AppState {
@@ -72,5 +77,7 @@ export interface Upload { name: string; data: ArrayBuffer }
 export type AppEvent =
   | { type: 'state'; state: AppState }
   | { type: 'room'; room: Room }
+  | { type: 'term'; id: string; data: string }
+  | { type: 'term-exit'; id: string }
   | { type: 'requests'; requests: Request[] }
   | { type: 'busy'; roomId: string; running: boolean; typing: AgentId[]; phase: Phase | null };

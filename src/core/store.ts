@@ -46,7 +46,7 @@ export class Store {
   saveSettings() { this.write(join(this.root, 'settings.json'), { projects: this.projects, avatars: this.avatars, agents: this.agents, servers: this.servers }); }
 
   state(): AppState {
-    const rooms = [...this.rooms.values()].map(({ messages: _m, tasks: _t, ...r }) => r).sort((a, b) => b.updatedAt - a.updatedAt);
+    const rooms = [...this.rooms.values()].map(({ messages: _m, tasks: _t, chrome: _c, ...r }) => r).sort((a, b) => b.updatedAt - a.updatedAt);
     return { projects: this.projects, rooms, avatars: this.avatars, agents: this.agents, servers: this.servers };
   }
 

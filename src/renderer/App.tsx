@@ -1,16 +1,21 @@
+import { ArrowUp, Check, CheckCheck, CircleHelp, FileText, Folder, FolderPlus, Gavel, Globe, Lightbulb, MessageCircle, MessagesSquare, Plus, RefreshCw, Server, Settings as Gear, Square, SquarePen, SquareTerminal, Swords, Trash2, UserCog, Users, X, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkGfm from 'remark-gfm';
 import { AGENTS, AGENT_NAME, type AgentId, type AgentLimit, type AppState, type Attachment, type Message, type Phase, type Request, type Room, type RoomSummary, type Upload } from '../core/types';
+import { Btn, Mark } from './Btn';
 import { Avatar, mediaUrl } from './Avatar';
 import { Side } from './Side';
 import { Settings, useAgents } from './Settings';
+import { Terminals } from './Terminal';
 
 const PHASE: Record<Phase, string> = { chat: '대화', roles: '역할 정하는 중', opinion: '1. 의견', rebuttal: '2. 반박', conclusion: '3. 결론' };
+const PHASE_ICON: Record<Phase, LucideIcon> = { chat: MessageCircle, roles: UserCog, opinion: Lightbulb, rebuttal: Swords, conclusion: Gavel };
 const time = (at: number) => new Date(at).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
 const nameOf = (m: Message) => (m.from === 'user' ? '나' : m.from === 'system' ? '' : AGENT_NAME[m.from]);
 const errorText = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+type Mode = 'meeting' | 'chat';
 type Avatars = AppState['avatars'];
 interface Busy { running: boolean; typing: AgentId[]; phase: Phase | null }
 const IDLE: Busy = { running: false, typing: [], phase: null };
@@ -23,7 +28,9 @@ export function App() {
   const [error, setError] = useState('');
   const [requests, setRequests] = useState<Request[]>([]);
   const [settings, setSettings] = useState(false);
+  const [terminal, setTerminal] = useState(false);
   const { infos, checking, refresh } = useAgents();
+  const [home, setHome] = useState<string | null>(null);
   const current = useRef<string | null>(null);
 
   const attempt = useCallback(async (fn: () => Promise<unknown>) => {
@@ -37,7 +44,7 @@ export function App() {
       if (e.type === 'state') setState(e.state);
       else if (e.type === 'room') { if (e.room.id === current.current) setRoom(e.room); }
       else if (e.type === 'requests') setRequests(e.requests);
-      else setBusy((b) => ({ ...b, [e.roomId]: e }));
+      else if (e.type === 'busy') setBusy((b) => ({ ...b, [e.roomId]: e }));
     });
   }, []);
   useEffect(() => {
@@ -53,7 +60,13 @@ export function App() {
     setRoom(r.room);
     setBusy((b) => ({ ...b, [id]: r }));
   });
-  const create = (projectId: string | null) => attempt(async () => { await open((await window.api.createRoom(projectId)).id); });
+  /** 첫 화면으로 간다. 대화방은 첫 메시지를 보낼 때 만든다 */
+  const goHome = (projectId: string | null) => { current.current = null; setRoom(null); setHome(projectId); setError(''); };
+  const start = (text: string, files: Upload[], mode: Mode, tools: boolean) => attempt(async () => {
+    const id = (await window.api.createRoom(home)).id;
+    await open(id);
+    await window.api.send(id, text, files, mode, tools);
+  });
   const remove = (id: string) => attempt(async () => {
     await window.api.deleteRoom(id);
     if (current.current === id) { current.current = null; setRoom(null); }
@@ -67,13 +80,13 @@ export function App() {
     <div className="app">
       <aside className="side">
         <div className="side-top">
-          <h1>AI 회의</h1>
-          <button onClick={() => attempt(async () => { const p = await window.api.addProject(); if (p) await create(p.id); })}>+ 프로젝트</button>
+          <Btn icon={SquarePen} label="새 대화" onClick={() => goHome(home)} />
+          <Btn icon={FolderPlus} label="프로젝트 추가" onClick={() => attempt(async () => { const p = await window.api.addProject(); if (p) goHome(p.id); })} />
         </div>
         <nav>
-          {[...state.projects, { id: null, name: '폴더 없는 대화', path: '' }].map((p) => (
+          {[...state.projects, { id: null, name: '', path: '폴더 없는 대화' }].map((p) => (
             <section key={p.id ?? 'none'}>
-              <header title={p.path}><span>{p.name}</span><button aria-label={`${p.name}에 새 대화`} onClick={() => create(p.id)}>+</button></header>
+              <header title={p.path}>{p.id ? <Folder size={14} aria-hidden /> : <MessagesSquare size={14} aria-label="폴더 없는 대화" />}<span className="grow">{p.name}</span><Btn icon={Plus} size={15} label={`${p.name || '폴더 없는 대화'}에 새로 쓰기`} onClick={() => goHome(p.id)} /></header>
               {state.rooms.filter((r) => r.projectId === p.id).map((r) => (
                 <RoomItem key={r.id} room={r} active={r.id === room?.id} running={!!busy[r.id]?.running} waiting={requests.some((q) => q.roomId === r.id)} onOpen={() => open(r.id)} onDelete={() => remove(r.id)} />
               ))}
@@ -84,29 +97,34 @@ export function App() {
       </aside>
 
       <main>
-        {error && <div className="error" role="alert">{error}<button onClick={() => setError('')} aria-label="닫기">×</button></div>}
+        {error && <div className="error" role="alert">{error}<Btn icon={X} size={15} label="오류 닫기" onClick={() => setError('')} /></div>}
         {!room ? (
-          <div className="empty">
-            <div className="stack">{agents.map((a) => <Avatar key={a} who={a} src={state.avatars[a]} size={56} />)}</div>
-            <h2>무엇을 회의할까요?</h2>
-            <p>프로젝트 폴더를 고르거나 바로 대화를 시작하세요.</p>
-            <button className="primary" onClick={() => create(null)}>새 대화</button>
+          <div className="home">
+            <h1>오늘은 무엇을 회의할까요?</h1>
+            <Composer key={`h${home}`} running={false} agents={agents} avatars={state.avatars} onSettings={() => setSettings(true)} onSend={start} onError={setError}
+              project={<label className="folder" title="회의할 프로젝트"><Folder size={15} aria-hidden /><select aria-label="프로젝트" value={home ?? ''} onChange={(e) => setHome(e.target.value || null)}><option value="">—</option>{state.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>} />
+            <div className="recent">
+              {state.rooms.slice(0, 4).map((r) => <button key={r.id} onClick={() => open(r.id)}>{r.projectId ? <Folder size={17} aria-hidden /> : <MessageCircle size={17} aria-hidden />}<span>{r.title}</span></button>)}
+            </div>
           </div>
         ) : (
           <>
             <header className="room-head">
               <div className="stack">{agents.map((a) => <Avatar key={a} who={a} src={state.avatars[a]} size={30} />)}</div>
-              <div className="grow"><strong>{room.title}</strong><small>{project ? project.path : '폴더 없음'}</small></div>
-              {now.running && now.phase && <span className="phase">{PHASE[now.phase]}</span>}
+              <div className="grow"><strong>{room.title}</strong>{project && <small>{project.path}</small>}</div>
+              {now.running && now.phase && <Mark icon={PHASE_ICON[now.phase]} label={PHASE[now.phase]} className="phase" size={18} />}
+              <Btn icon={Globe} aria-pressed={!!room.chrome} label={`크롬 ${room.chrome ? '켜짐' : '꺼짐'}`} hint="AI가 앱 전용 크롬으로 웹 화면을 봐요. 새 사이트는 매번 물어봐요" onClick={() => attempt(() => window.api.setChrome(room.id, !room.chrome))} />
+              <Btn icon={SquareTerminal} aria-pressed={terminal} label="터미널" onClick={() => setTerminal(!terminal)} />
               {now.running
-                ? <button className="danger" onClick={() => window.api.stop(room.id)}>멈추기</button>
-                : room.messages.length > 0 && <button onClick={() => attempt(() => window.api.showMinutes(room.id))}>회의록</button>}
+                ? <Btn icon={Square} className="danger" label="멈추기" onClick={() => window.api.stop(room.id)} />
+                : room.messages.length > 0 && <Btn icon={FileText} label="회의록" onClick={() => attempt(() => window.api.showMinutes(room.id))} />}
             </header>
             <Talk key={room.id} room={room} busy={now} avatars={state.avatars} onZoom={setZoom} />
             {requests.filter((r) => r.roomId === room.id).map((r) => <RequestCard key={r.id} request={r} avatars={state.avatars} />)}
-            <Composer key={`c${room.id}`} running={now.running} onSend={(t, f, m, tools) => attempt(() => window.api.send(room.id, t, f, m, tools))} onError={setError} />
+            <Composer key={`c${room.id}`} running={now.running} agents={agents} avatars={state.avatars} onSettings={() => setSettings(true)} onSend={(t, f, m, tools) => attempt(() => window.api.send(room.id, t, f, m, tools))} onError={setError} />
           </>
         )}
+        <Terminals projectId={project?.id ?? null} visible={terminal && !!room} onClose={() => setTerminal(false)} attempt={attempt} />
       </main>
 
       {room && (room.tasks.length > 0 || project) && <Side key={`s${room.id}`} room={room} project={project} agents={agents} avatars={state.avatars} attempt={attempt} />}
@@ -121,7 +139,7 @@ function RoomItem({ room, active, running, waiting, onOpen, onDelete }: { room: 
   return (
     <div className={`room ${active ? 'active' : ''}`} onMouseLeave={() => setSure(false)}>
       <button className="room-open" onClick={onOpen}>{(running || waiting) && <i className={waiting ? 'dot ask' : 'dot'} title={waiting ? '답을 기다려요' : '회의 중'} />}{room.title}</button>
-      {!running && <button className="room-del" aria-label="대화 삭제" onClick={() => (sure ? onDelete() : setSure(true))}>{sure ? '삭제?' : '×'}</button>}
+      {!running && <Btn icon={sure ? Trash2 : X} size={14} className={`room-del ${sure ? 'sure' : ''}`} label={sure ? '한 번 더 누르면 삭제' : '대화 삭제'} onClick={() => (sure ? onDelete() : setSure(true))} />}
     </div>
   );
 }
@@ -152,7 +170,7 @@ function Talk({ room, busy, avatars, onZoom }: { room: Room; busy: Busy; avatars
         const newPhase = m.phase && ['opinion', 'rebuttal', 'conclusion'].includes(m.phase) && room.messages[i - 1]?.phase !== m.phase;
         return (
           <div key={m.id}>
-            {newPhase && <div className="divider">{PHASE[m.phase!]}</div>}
+            {newPhase && <div className="divider"><Mark icon={PHASE_ICON[m.phase!]} label={PHASE[m.phase!]} size={17} /></div>}
             {m.from === 'system' ? <div className={`notice ${m.error ? 'bad' : ''}`}>{m.text}</div> : (
               <div className={`msg ${m.from === 'user' ? 'mine' : ''}`}>
                 {m.from !== 'user' && <Avatar who={m.from} src={avatars[m.from]} />}
@@ -162,8 +180,8 @@ function Talk({ room, busy, avatars, onZoom }: { room: Room; busy: Busy; avatars
                     <div className={`bubble ${m.error ? 'bad' : ''}`}>
                       {m.attachments?.map((a) => a.image
                         ? <button key={a.id} className="thumb" onClick={() => onZoom(a)}><img src={mediaUrl(a.path)} alt={a.name} /></button>
-                        : <div key={a.id} className="file">📄 {a.name}</div>)}
-                      {m.error ? `답하지 못했어요: ${m.text}` : m.from === 'user' ? m.text
+                        : <div key={a.id} className="file"><FileText size={15} aria-hidden />{a.name}</div>)}
+                      {m.error ? <><X size={14} aria-label="답하지 못함" /> {m.text}</> : m.from === 'user' ? m.text
                         : <Markdown remarkPlugins={[remarkGfm, remarkCjkFriendly]} components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a> }}>{m.text}</Markdown>}
                     </div>
                     <time>{time(m.at)}</time>
@@ -185,13 +203,16 @@ function Talk({ room, busy, avatars, onZoom }: { room: Room; busy: Busy; avatars
   );
 }
 
-function Composer({ running, onSend, onError }: { running: boolean; onSend: (text: string, files: Upload[], mode: 'meeting' | 'chat', tools: boolean) => Promise<boolean>; onError: (e: string) => void }) {
+function Composer({ running, agents, avatars, project, onSettings, onSend, onError }: { running: boolean; agents: AgentId[]; avatars: Avatars; project?: React.ReactNode; onSettings: () => void; onSend: (text: string, files: Upload[], mode: 'meeting' | 'chat', tools: boolean) => Promise<boolean>; onError: (e: string) => void }) {
   const [text, setText] = useState('');
   const [mode, setMode] = useState<'meeting' | 'chat'>('meeting');
   const [files, setFiles] = useState<{ file: File; url: string | null }[]>([]);
   const [over, setOver] = useState(false);
   const [tools, setTools] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  // 내용에 맞춰 입력창 높이를 늘린다
+  useEffect(() => { const t = input.current; if (t) { t.style.height = 'auto'; t.style.height = `${Math.min(t.scrollHeight, 220)}px`; } }, [text]);
 
   const add = (list: Iterable<File>) => {
     const all = [...list];
@@ -212,25 +233,28 @@ function Composer({ running, onSend, onError }: { running: boolean; onSend: (tex
       {files.length > 0 && (
         <div className="pending">
           {files.map((f, i) => (
-            <div key={i}>{f.url ? <img src={f.url} alt={f.file.name} /> : <span>📄 {f.file.name}</span>}
-              <button aria-label={`${f.file.name} 빼기`} onClick={() => setFiles((x) => x.filter((_, j) => j !== i))}>×</button></div>
+            <div key={i}>{f.url ? <img src={f.url} alt={f.file.name} /> : <span className="file"><FileText size={15} aria-hidden />{f.file.name}</span>}
+              <Btn icon={X} size={13} label={`${f.file.name} 빼기`} onClick={() => setFiles((x) => x.filter((_, j) => j !== i))} /></div>
           ))}
         </div>
       )}
-      <textarea autoFocus value={text} rows={3} placeholder={running ? '회의 중에 끼어들기 (다음 단계부터 반영돼요)' : mode === 'meeting' ? '회의 안건을 적어 주세요' : '메시지 (@클로드처럼 한 명만 부를 수 있어요)'}
-        onChange={(e) => setText(e.target.value)}
-        onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); add(e.clipboardData.files); } }}
-        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
-      <div className="bar">
-        <button onClick={() => picker.current?.click()}>파일 첨부</button>
+      <div className="pill">
+        <Btn icon={Plus} size={21} label="파일 첨부" onClick={() => picker.current?.click()} />
         <input ref={picker} type="file" multiple hidden onChange={(e) => { add(e.target.files ?? []); e.target.value = ''; }} />
-        {!running && <div className="modes" role="group" aria-label="방식">
-          <button aria-pressed={mode === 'meeting'} onClick={() => setMode('meeting')}>회의</button>
-          <button aria-pressed={mode === 'chat'} onClick={() => setMode('chat')}>대화</button>
-        </div>}
-        {!running && <label className="check" title="AI가 PC 명령이나 SSH를 쓰려 하면 매번 물어봐요"><input type="checkbox" checked={tools} onChange={(e) => setTools(e.target.checked)} />명령·SSH 쓰기</label>}
-        <span className="grow" />
-        <button className="primary" disabled={!text.trim() && !files.length} onClick={send}>{running ? '끼어들기' : mode === 'meeting' ? '회의 시작' : '보내기'}</button>
+        <textarea ref={input} autoFocus value={text} rows={1} aria-label="메시지" placeholder={running ? '끼어들기' : mode === 'meeting' ? '안건을 적어 주세요' : '무엇이든 물어보세요 (@이름)'}
+          onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); add(e.clipboardData.files); } }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
+        {project}
+        <button type="button" className="ib crew" aria-label="AI와 모델 설정" title={`${agents.map((a) => AGENT_NAME[a]).join(', ') || '연결된 AI 없음'} · 모델 설정`} onClick={onSettings}>{agents.length ? <span className="stack">{agents.map((a) => <Avatar key={a} who={a} src={avatars[a]} size={22} />)}</span> : <UserCog size={18} aria-hidden />}</button>
+        {!running && <>
+          <Btn icon={SquareTerminal} aria-pressed={tools} label="명령·SSH 쓰기" hint="AI가 쓰려 할 때마다 물어봐요" onClick={() => setTools(!tools)} />
+          <div className="modes" role="group" aria-label="방식">
+            <Btn icon={Users} aria-pressed={mode === 'meeting'} label="회의" hint="의견, 반박, 결론" onClick={() => setMode('meeting')} />
+            <Btn icon={MessageCircle} aria-pressed={mode === 'chat'} label="대화" hint="한 번씩만 답해요" onClick={() => setMode('chat')} />
+          </div>
+        </>}
+        <Btn icon={ArrowUp} size={20} className="send" disabled={!text.trim() && !files.length} label={running ? '끼어들기' : mode === 'meeting' ? '회의 시작' : '보내기'} onClick={send} />
       </div>
     </div>
   );
@@ -242,14 +266,14 @@ function RequestCard({ request: r, avatars }: { request: Request; avatars: Avata
   const question = r.kind === 'question';
   return (
     <div className="request" role="group" aria-label={question ? '질문' : '승인 요청'}>
-      <header><Avatar who={r.agent} src={avatars[r.agent]} size={28} /><strong>{AGENT_NAME[r.agent]}{question ? '의 질문' : r.kind === 'ssh' ? ' · 서버에서 명령 실행' : ' · PC에서 명령 실행'}</strong></header>
+      <header><Avatar who={r.agent} src={avatars[r.agent]} size={28} /><strong>{AGENT_NAME[r.agent]}</strong><Mark size={18} icon={question ? CircleHelp : r.kind === 'ssh' ? Server : r.kind === 'site' ? Globe : SquareTerminal} label={question ? '질문' : r.kind === 'ssh' ? '서버에서 명령 실행' : r.kind === 'site' ? '크롬으로 이 사이트 열기' : 'PC에서 명령 실행'} /></header>
       {question ? <p>{r.text}</p> : <><pre>{r.text}</pre><small>{r.where}</small></>}
       <div className="bar">
-        <input value={text} placeholder={question ? '답을 적어 주세요' : '거부할 때 이유 (선택)'} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (question && e.key === 'Enter' && !e.nativeEvent.isComposing && text.trim()) void reply(true); }} />
-        {question ? <button className="primary" disabled={!text.trim()} onClick={() => reply(true)}>답하기</button> : <>
-          <button className="danger" onClick={() => reply(false)}>거부</button>
-          <button title="앱을 끌 때까지, 이 방에서 이 AI의 똑같은 명령만" onClick={() => reply(true, true)}>같은 명령 계속 허용</button>
-          <button className="primary" onClick={() => reply(true)}>허용</button>
+        <input value={text} aria-label={question ? '답' : '거부 이유'} placeholder={question ? '답' : '거부 이유'} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (question && e.key === 'Enter' && !e.nativeEvent.isComposing && text.trim()) void reply(true); }} />
+        {question ? <Btn icon={ArrowUp} className="primary" label="답하기" disabled={!text.trim()} onClick={() => reply(true)} /> : <>
+          <Btn icon={X} className="danger" label="거부" onClick={() => reply(false)} />
+          <Btn icon={CheckCheck} label={`${r.kind === 'site' ? '이 사이트' : '같은 명령'} 계속 허용`} hint="앱을 끌 때까지, 이 방에서 이 AI만" onClick={() => reply(true, true)} />
+          <Btn icon={Check} className="primary" label="허용" onClick={() => reply(true)} />
         </>}
       </div>
     </div>
@@ -263,22 +287,21 @@ function Limits({ agents, checking, avatars, onSettings }: { agents: AgentId[]; 
   useEffect(() => { refresh(); const t = setInterval(refresh, 5 * 60_000); return () => clearInterval(t); }, [refresh]);
   return (
     <div className="limits">
-      <header><span>남은 한도</span><button onClick={refresh}>새로고침</button></header>
-      {!agents.length && <small>{checking ? '연결된 AI를 확인하고 있어요…' : '연결된 AI가 없어요. 설정에서 연결해 주세요.'}</small>}
+      {!agents.length && <small>{checking ? '…' : <Mark icon={UserCog} label="연결된 AI가 없어요. 설정에서 연결해 주세요" />}</small>}
       {agents.map((a) => (
-        <div key={a} className="limit">
+        <div key={a} className="limit" title={AGENT_NAME[a]}>
           <Avatar who={a} src={avatars[a]} size={30} />
           <div className="grow">
-            <strong>{AGENT_NAME[a]}</strong>
-            {!limits[a] ? <small>확인 중…</small> : limits[a].error ? <small>{limits[a].error}</small> : limits[a].windows.map((w) => (
-              <div key={w.label} className="meter" title={`${w.resets}에 초기화`}>
-                <span>{w.label}</span><div><i className={w.remaining < 20 ? 'low' : ''} style={{ width: `${w.remaining}%` }} /></div><b>{w.remaining}%</b>
+            <strong className="sr">{AGENT_NAME[a]}</strong>
+            {!limits[a] ? <small>…</small> : limits[a].error ? <small title={limits[a].error}>?</small> : limits[a].windows.map((w) => (
+              <div key={w.label} className="meter" title={`${AGENT_NAME[a]} ${w.label} 한도 ${w.remaining}% 남음 · ${w.resets}에 초기화`}>
+                <span>{w.label.replace('시간', 'h').replace('주간', '7d')}</span><div><i className={w.remaining < 20 ? 'low' : ''} style={{ width: `${w.remaining}%` }} /></div><b>{w.remaining}%</b>
               </div>
             ))}
           </div>
         </div>
       ))}
-      <button className="wide" onClick={onSettings}>설정 (AI 연결, 모델, 서버)</button>
+      <div className="foot"><Btn icon={Gear} label="설정" hint="AI 연결, 모델, 서버" onClick={onSettings} /><Btn icon={RefreshCw} size={16} label="한도 새로고침" onClick={refresh} /></div>
     </div>
   );
 }

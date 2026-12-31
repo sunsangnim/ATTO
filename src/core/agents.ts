@@ -29,7 +29,8 @@ export function executable(agent: AgentId): { file: string; pre: string[] } {
 /**
  * CLI 실행 명령을 만든다. 기본은 읽기 전용이다.
  * work이면 cwd(작업 폴더) 안에서만 고칠 수 있다. 안티그래비티는 자체 쓰기가 폴더 밖까지 닿아서 항상 막고 앱 도구로만 고친다.
- * 명령 실행과 SSH는 앱 도구(room)로만 하고, 그때마다 사용자가 승인한다.
+ * 명령 실행과 SSH는 앱 도구(room)로 하고, 그때마다 사용자가 승인한다.
+ * 예외: 코덱스는 파일을 읽는 데도 자체 셸을 써서 끌 수 없다. 그 명령은 승인 없이 코덱스 샌드박스 안에서 돈다.
  */
 export function agentCommand(agent: AgentId, input: AskInput): Command {
   const { file, pre } = executable(agent);

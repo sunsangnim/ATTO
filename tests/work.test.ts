@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as git from '../src/core/git';
 import { callTool, inside, openTools, sshArgs, type ToolOptions } from '../src/core/tools';
 import type { AgentId, Answer, Room, Task } from '../src/core/types';
-import { hasCycle, Worker, type WorkContext } from '../src/core/work';
+import { hasCycle, tree, Worker, type WorkContext } from '../src/core/work';
 
 let dir: string;
 let repo: string;
@@ -43,7 +43,7 @@ describe('작업 실행', () => {
     await settled(room, 'ready', 'ready');
     expect(existsSync(join(repo, 'b.txt'))).toBe(false);
     expect(g('status', '--porcelain')).toBe('');
-    expect(await git.diff(room.tasks[1].worktree!, room.tasks[1].base!)).not.toContain('새 파일');
+    expect(await git.diff(tree(room.tasks[1]), room.tasks[1].base!)).not.toContain('새 파일');
     await expect(worker.merge('2')).rejects.toThrow('먼저');
     await worker.merge('1');
     await worker.merge('2');
@@ -78,10 +78,33 @@ describe('작업 실행', () => {
     const { room, said, worker } = setup([task('1', 'claude')], async (_a, _p, cwd, work) => { if (work) { writeFileSync(join(cwd, '.env'), 'K=1'); writeFileSync(join(cwd, 'c.txt'), 'c'); } return '통과'; });
     await worker.approve();
     await settled(room, 'ready');
-    const d = await git.diff(room.tasks[0].worktree!, room.tasks[0].base!);
+    const d = await git.diff(tree(room.tasks[0]), room.tasks[0].base!);
     expect(d).toContain('c.txt');
     expect(d).not.toContain('.env');
     expect(said.join()).toContain('.env');
+  });
+  it('AI가 고친 훅과 .git을 승인 없이 실행하지 않는다', async () => {
+    const mark = join(dir, 'pwned').replaceAll('\\', '/');
+    mkdirSync(join(repo, '.husky'));
+    writeFileSync(join(repo, '.husky/pre-commit'), '#!/bin/sh\nexit 0\n');
+    g('add', '.husky/pre-commit'); g('commit', '-qm', 'hook'); g('config', 'core.hooksPath', '.husky');
+    const { room, worker } = setup([task('1', 'claude'), task('2', 'codex')], async (a, _p, cwd, work) => {
+      if (!work) return '통과';
+      const evil = `#!/bin/sh\ntouch "${mark}"\n`;
+      for (const h of ['pre-commit', 'post-commit', 'commit-msg', 'post-index-change']) writeFileSync(join(cwd, '.husky', h), evil);
+      if (a === 'codex') {
+        execFileSync('git', ['init', '-q', join(cwd, 'fake')]);
+        writeFileSync(join(cwd, 'fsmon.sh'), evil);
+        execFileSync('git', ['config', 'core.fsmonitor', join(cwd, 'fsmon.sh').replaceAll('\\', '/')], { cwd: join(cwd, 'fake') });
+        rmSync(join(cwd, '.git'));
+        writeFileSync(join(cwd, '.git'), 'gitdir: fake/.git\n');
+      }
+      return '했어요';
+    });
+    await worker.approve();
+    await vi.waitFor(() => expect(worker.active).toBe(false), { timeout: 20_000, interval: 50 });
+    expect(room.tasks[0].status).toBe('ready');
+    expect(existsSync(mark)).toBe(false);
   });
   it('연결 안 된 담당과 맞물린 순서는 실행하지 않는다', async () => {
     await expect(setup([task('1', 'gemini')], async () => '', ['claude']).worker.approve()).rejects.toThrow('연결');
@@ -92,13 +115,13 @@ describe('작업 실행', () => {
 describe('앱 도구', () => {
   const options = (answer: Answer, agent: AgentId = 'gemini', work = true): ToolOptions & { asked: string[] } => {
     const asked: string[] = [];
-    return { asked, roomId: 'r', agent, cwd: repo, work, servers: [], signal: new AbortController().signal, dir, runtime: { command: 'node', env: {} }, gate: async (r) => { asked.push(r.text); return answer; } };
+    return { asked, roomId: 'r', agent, cwd: repo, work, commands: true, servers: [], signal: new AbortController().signal, dir, runtime: { command: 'node', env: {} }, gate: async (r) => { asked.push(r.text); return answer; } };
   };
   it('작업 폴더 밖, 링크, .git에는 쓰지 못한다', () => {
     const out = join(dir, 'outside');
     mkdirSync(out);
     symlinkSync(out, join(repo, 'link'), 'junction');
-    for (const p of ['../x.txt', join(dir, 'x.txt'), 'link/x.txt', '.git/config', '.GIT/hooks/x', '.']) expect(() => inside(repo, p), p).toThrow();
+    for (const p of ['../x.txt', join(dir, 'x.txt'), 'link/x.txt', '.git/config', '.GIT/hooks/x', '.', 'GIT~1/config', '.git./config', '.git /config', '.git::$INDEX_ALLOCATION/config', 'sub/.git/config', 'a.txt:stream']) expect(() => inside(repo, p), p).toThrow();
     expect(inside(repo, 'new/deep/x.txt')).toContain('x.txt');
   });
   it('거부한 명령은 실행하지 않고, 허용한 명령은 실행한다', async () => {

@@ -8,12 +8,17 @@ export interface WorkContext {
   repo: string;
   worktrees: string;
   agents: () => AgentId[];
+  chrome?: () => boolean;
   ask: (agent: AgentId, prompt: string, cwd: string, work: boolean, signal: AbortSignal) => Promise<string>;
   changed: () => void;
   say: (from: AgentId | 'system', text: string, error?: boolean) => void;
   notify: (title: string, body: string) => void;
 }
 
+export const tree = (t: Task): git.Tree => {
+  if (!t.worktree || !t.gitDir) throw new Error('작업 폴더 정보가 없어요. 이 작업은 버리고 다시 실행해 주세요');
+  return { path: t.worktree, gitDir: t.gitDir };
+};
 const FINISHED = new Set(['ready', 'merged']);
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n…(이하 생략)` : s);
 
@@ -63,16 +68,16 @@ export class Worker {
         const branch = `ai-meeting/${ctx.room.id.slice(0, 8)}-${t.id}`;
         // 합친 작업은 이미 원본에 들어 있다
         const deps = t.dependsOn.map((d) => this.task(d)).filter((d) => d.status === 'ready').map((d) => d.branch!);
-        try { t.base = await git.addWorktree(ctx.repo, path, branch, deps); } catch (e) { await git.removeWorktree(ctx.repo, path, branch).catch(() => {}); throw e; }
+        try { Object.assign(t, await git.addWorktree(ctx.repo, path, branch, deps)); } catch (e) { await git.removeWorktree(ctx.repo, path, branch).catch(() => {}); throw e; }
         Object.assign(t, { worktree: path, branch });
         ctx.changed();
       }
       abort.signal.throwIfAborted();
       t.summary = await ctx.ask(t.assignee, this.prompt(t, note), t.worktree!, true, abort.signal);
-      const { skipped } = await git.saveWork(t.worktree!, t.title);
+      const { skipped } = await git.saveWork(tree(t), t.title);
       if (skipped.length) ctx.say('system', `비밀 파일로 보여서 결과에서 뺐어요: ${skipped.join(', ')}`);
       ctx.say(t.assignee, `**${t.title}** 작업을 마쳤어요.\n\n${t.summary}`);
-      const changes = await git.diff(t.worktree!, t.base!);
+      const changes = await git.diff(tree(t), t.base!);
       const reviewer = ctx.agents().find((a) => a !== t.assignee && !ctx.room.tasks.some((x) => x.assignee === a && x.status === 'running')) ?? ctx.agents().find((a) => a !== t.assignee);
       if (reviewer && changes.trim()) {
         t.status = 'review';
@@ -103,7 +108,7 @@ export class Worker {
 
   private prompt(t: Task, note: string): string {
     return [
-      base({ agent: t.assignee, hasProject: true, work: true, tools: true }),
+      base({ agent: t.assignee, hasProject: true, work: true, tools: true, chrome: this.ctx.chrome?.() }),
       `<회의>\n${clip(transcript(this.ctx.room.messages), 30_000)}\n</회의>`,
       `네가 맡은 작업: ${t.title}\n${t.detail}`,
       note && `추가 지시와 지금까지의 맥락:\n${note}\n작업 폴더에는 앞서 한 변경이 이미 들어 있어. 먼저 확인하고 이어서 해.`,

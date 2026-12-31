@@ -1,6 +1,8 @@
+import { Brain, Cpu, Image, Info, KeyRound, Link, LogIn, Plus, RefreshCw, RotateCcw, Server, TriangleAlert, Unlink, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AGENT_NAME, type AgentId, type AgentInfo, type AgentSetting, type AppState } from '../core/types';
 import { Avatar } from './Avatar';
+import { Btn, Mark } from './Btn';
 
 export function useAgents() {
   const [infos, setInfos] = useState<AgentInfo[]>([]);
@@ -29,17 +31,15 @@ export function Settings({ state, infos, checking, refresh, onClose }: { state: 
   };
   const photo = (who: AgentId | 'user') => (
     <span className="photo">
-      <Avatar who={who} src={state.avatars[who]} size={40} />
-      <button onClick={() => { setTarget(who); picker.current?.click(); }}>프사 바꾸기</button>
-      {state.avatars[who] && <button onClick={() => attempt(() => window.api.setAvatar(who, null))}>기본으로</button>}
+      <button type="button" className="pic" aria-label="프사 바꾸기" title="프사 바꾸기" onClick={() => { setTarget(who); picker.current?.click(); }}><Avatar who={who} src={state.avatars[who]} size={40} /><Image size={13} aria-hidden /></button>
+      {state.avatars[who] && <Btn icon={RotateCcw} size={14} label="기본 프사로" onClick={() => attempt(() => window.api.setAvatar(who, null))} />}
     </span>
   );
   return (
     <dialog className="settings" ref={box} onClose={onClose} aria-label="설정">
-      <header><h2>설정</h2><button onClick={() => box.current?.close()}>닫기</button></header>
+      <header>{photo('user')}<span className="grow" /><Btn icon={RefreshCw} label={checking ? '연결 확인 중' : '연결 다시 확인'} className={checking ? 'spin' : ''} disabled={checking} onClick={() => attempt(refresh)} /><Btn icon={X} label="닫기" onClick={() => box.current?.close()} /></header>
       {error && <p className="bad" role="alert">{error}</p>}
 
-      <h3>AI 연결 <button disabled={checking} onClick={() => attempt(refresh)}>{checking ? '확인 중…' : '다시 확인'}</button></h3>
       {infos.map((i) => {
         const s = state.agents[i.agent];
         const set = (p: Partial<AgentSetting>) => attempt(() => window.api.setAgent(i.agent, { ...s, ...p }));
@@ -52,40 +52,35 @@ export function Settings({ state, infos, checking, refresh, onClose }: { state: 
           <section key={i.agent} className={connected ? '' : 'off'}>
             <div className="row">
               {photo(i.agent)}
-              <strong className="grow">{AGENT_NAME[i.agent]} <small>{!i.installed ? 'CLI가 설치돼 있지 않아요' : !i.loggedIn ? '로그인이 필요해요' : s.enabled ? '연결됨' : '연결 해제됨'}</small></strong>
-              {i.installed && !i.loggedIn && <button className="primary" onClick={() => attempt(() => window.api.login(i.agent))}>로그인 창 열기</button>}
-              {i.loggedIn && (s.enabled ? <button className="danger" onClick={() => set({ enabled: false })}>연결 해제</button> : <button className="primary" onClick={() => set({ enabled: true })}>연결</button>)}
+              <strong className="grow">{AGENT_NAME[i.agent]} {!i.installed && <Mark icon={TriangleAlert} className="warn" label="CLI가 설치돼 있지 않아요" />}</strong>
+              {i.installed && !i.loggedIn && <Btn icon={LogIn} className="primary" label="로그인 창 열기" onClick={() => attempt(() => window.api.login(i.agent))} />}
+              {i.loggedIn && (s.enabled ? <Btn icon={Unlink} className="danger" label="연결 해제" title="연결 해제 · 이 앱에서만 빠져요. 오르카나 터미널의 로그인은 그대로예요" onClick={() => set({ enabled: false })} /> : <Btn icon={Link} className="primary" label="연결" onClick={() => set({ enabled: true })} />)}
             </div>
             {connected && <div className="row">
-              <label>모델 <select value={s.model} onChange={(e) => {
+              <label title="모델"><Cpu size={16} aria-label="모델" /><select value={s.model} onChange={(e) => {
                 const next = i.models.find((m) => m.id === e.target.value);
                 const fits = !next || next.efforts.includes(s.effort);
                 void set({ model: e.target.value, effort: fits && s.effort ? s.effort : next && i.agent === 'gemini' ? (next.efforts.includes('medium') ? 'medium' : next.efforts[0] ?? '') : '' });
-              }}><option value="">CLI 기본값</option>{i.models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
-              <label>추론 강도 <select value={s.effort} onChange={(e) => set({ effort: e.target.value })}>{!mustPick && <option value="">CLI 기본값</option>}{efforts.map((e) => <option key={e} value={e}>{EFFORT[e] ?? e}</option>)}</select></label>
+              }}><option value="">기본</option>{i.models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+              <label title="추론 강도 · 높이면 더 오래 생각하고 한도도 더 써요"><Brain size={16} aria-label="추론 강도" /><select value={s.effort} onChange={(e) => set({ effort: e.target.value })}>{!mustPick && <option value="">기본</option>}{efforts.map((e) => <option key={e} value={e}>{EFFORT[e] ?? e}</option>)}</select></label>
+              {i.agent === 'codex' && <Mark icon={Info} label="코덱스가 파일을 읽거나 작업 폴더 안에서 돌리는 명령은 승인 없이 자체 샌드박스에서 실행돼요" />}
             </div>}
           </section>
         );
       })}
-      <p className="hint">연결 해제는 이 앱에서만 빼는 거예요. 오르카나 터미널의 로그인은 그대로예요. 추론 강도를 높이면 더 오래 생각하고 한도도 더 써요.</p>
-
-      <h3>SSH 서버</h3>
-      {state.servers.map((s) => <div key={s.id} className="row"><strong className="grow">{s.name} <small>{s.target}:{s.port}</small></strong><button className="danger" onClick={() => attempt(() => window.api.removeServer(s.id))}>빼기</button></div>)}
+      <h3><Server size={16} aria-label="SSH 서버" /><Mark icon={Info} label="키로 접속하는 서버만 돼요. 키 내용은 저장하지 않아요. AI는 여기 있는 서버에서 승인받은 명령만 실행해요" /></h3>
+      {state.servers.map((s) => <div key={s.id} className="row"><strong className="grow">{s.name} <small>{s.target}:{s.port}</small></strong><Btn icon={X} className="danger" size={16} label={`${s.name} 서버 빼기`} onClick={() => attempt(() => window.api.removeServer(s.id))} /></div>)}
       <form className="row wrap" onSubmit={(e) => {
         e.preventDefault();
         setTesting(true);
         void attempt(() => window.api.addServer({ ...server, port: Number(server.port) })).then((ok) => { setTesting(false); if (ok) setServer(EMPTY); });
       }}>
-        <input required aria-label="서버 이름" placeholder="이름 (예: 홈서버)" value={server.name} onChange={(e) => setServer({ ...server, name: e.target.value })} />
-        <input required aria-label="서버 주소" placeholder="사용자@주소" value={server.target} onChange={(e) => setServer({ ...server, target: e.target.value })} />
+        <input required aria-label="서버 이름" placeholder="홈서버" value={server.name} onChange={(e) => setServer({ ...server, name: e.target.value })} />
+        <input required aria-label="서버 주소" placeholder="user@host" value={server.target} onChange={(e) => setServer({ ...server, target: e.target.value })} />
         <input required aria-label="포트" className="port" value={server.port} onChange={(e) => setServer({ ...server, port: e.target.value })} />
-        <button type="button" onClick={() => attempt(async () => { const k = await window.api.pickKey(); if (k) setServer((s) => ({ ...s, keyPath: k })); })}>{server.keyPath ? server.keyPath.split(/[\\/]/).at(-1) : '키 파일 (선택)'}</button>
-        <button className="primary" disabled={testing}>{testing ? '접속 확인 중…' : '확인하고 추가'}</button>
+        <Btn icon={KeyRound} size={16} aria-pressed={!!server.keyPath} label={server.keyPath ? `키 파일: ${server.keyPath}` : '키 파일 고르기 (선택)'} onClick={() => attempt(async () => { const k = await window.api.pickKey(); if (k) setServer((s) => ({ ...s, keyPath: k })); })} />
+        <Btn icon={testing ? RefreshCw : Plus} type="submit" size={16} className={`primary ${testing ? 'spin' : ''}`} disabled={testing} label={testing ? '접속 확인 중' : '접속 확인하고 추가'} />
       </form>
-      <p className="hint">키로 접속하는 서버만 돼요. 키 내용은 저장하지 않고 파일 위치만 기억해요. AI는 여기 있는 서버에만, 승인받은 명령만 실행할 수 있어요.</p>
-
-      <h3>나</h3>
-      {photo('user')}
       <input ref={picker} type="file" accept="image/*" hidden onChange={(e) => {
         const f = e.target.files?.[0];
         e.target.value = '';

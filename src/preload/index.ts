@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AgentId, AgentInfo, AgentLimit, AgentSetting, Answer, AppEvent, AppState, GitStatus, Phase, Project, Request, Room, SshServer, Task, Upload } from '../core/types';
+import type { AgentId, AgentInfo, AgentLimit, AgentSetting, Answer, AppEvent, AppState, GitStatus, Phase, Project, Request, Room, SshServer, Task, TerminalInfo, Upload } from '../core/types';
 
 const api = {
   state: (): Promise<AppState> => ipcRenderer.invoke('state'),
@@ -12,6 +12,14 @@ const api = {
   limit: (agent: AgentId): Promise<AgentLimit> => ipcRenderer.invoke('limit', agent),
   setAvatar: (who: AgentId | 'user', file: Upload | null): Promise<void> => ipcRenderer.invoke('avatar', who, file),
   showMinutes: (id: string): Promise<void> => ipcRenderer.invoke('minutes', id),
+  setChrome: (id: string, on: boolean): Promise<void> => ipcRenderer.invoke('room:chrome', id, on),
+  term: {
+    open: (projectId: string | null, shell: TerminalInfo['shell']): Promise<TerminalInfo> => ipcRenderer.invoke('term:open', projectId, shell),
+    ready: (id: string): Promise<string> => ipcRenderer.invoke('term:ready', id),
+    write: (id: string, data: string): Promise<void> => ipcRenderer.invoke('term:write', id, data),
+    resize: (id: string, cols: number, rows: number): Promise<void> => ipcRenderer.invoke('term:resize', id, cols, rows),
+    close: (id: string): Promise<void> => ipcRenderer.invoke('term:close', id),
+  },
   requests: (): Promise<Request[]> => ipcRenderer.invoke('requests'),
   answer: (id: string, a: Answer): Promise<void> => ipcRenderer.invoke('answer', id, a),
   agents: (again = false): Promise<AgentInfo[]> => ipcRenderer.invoke('agents', again),
