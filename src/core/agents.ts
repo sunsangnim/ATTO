@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentId, AgentSetting, Attachment } from './types';
 
-export interface AskInput { prompt: string; cwd: string; attachments: Attachment[]; attachmentDir?: string; signal?: AbortSignal; setting?: AgentSetting; tools?: ToolLink; work?: boolean }
+export interface AskInput { prompt: string; cwd: string; attachments: Attachment[]; attachmentDir?: string; signal?: AbortSignal; setting?: AgentSetting; tools?: ToolLink; work?: boolean; /** 도구 없이 글로만 답한다 */ plain?: boolean }
 /** 앱이 여는 도구 서버(MCP)에 붙는 방법. host는 안티그래비티 전용 설정 폴더 */
 export interface ToolLink { command: string; args: string[]; env: Record<string, string>; host: string }
 export type Ask = (agent: AgentId, input: AskInput) => Promise<string>;
@@ -35,7 +35,7 @@ export function executable(agent: AgentId): { file: string; pre: string[] } {
 export function agentCommand(agent: AgentId, input: AskInput): Command {
   const { file, pre } = executable(agent);
   const { tools, work, setting } = input;
-  const dir = input.attachments.length && input.attachmentDir ? ['--add-dir', input.attachmentDir] : [];
+  const dir = input.attachmentDir ? ['--add-dir', input.attachmentDir] : [];
   if (agent === 'claude') {
     const own = work ? [...READ_TOOLS, 'Edit', 'Write'] : READ_TOOLS;
     return {

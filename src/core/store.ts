@@ -75,7 +75,7 @@ export class Store {
 
   state(): AppState {
     const projects = this.projects.filter((p) => !p.hidden);
-    const rooms = [...this.rooms.values()].filter((r) => !this.project(r.projectId)?.hidden).map(({ messages: _m, tasks: _t, chrome: _c, ...r }) => r).sort((a, b) => b.updatedAt - a.updatedAt);
+    const rooms = [...this.rooms.values()].filter((r) => !this.project(r.projectId)?.hidden).map(({ messages: _m, tasks: _t, chrome: _c, summary: _s, ...r }) => r).sort((a, b) => b.updatedAt - a.updatedAt);
     return { projects, groups: this.groups, top: this.top.filter((id) => !this.project(id)?.hidden), looseCollapsed: this.looseCollapsed, rooms, avatars: this.avatars, agents: this.agents, servers: this.servers, chatWith: this.chatWith, theme: this.theme };
   }
 

@@ -3,7 +3,7 @@ export type AgentId = (typeof AGENTS)[number];
 export const AGENT_NAME: Record<AgentId, string> = { claude: '클로드', codex: '코덱스', gemini: '제미나이' };
 
 export interface Attachment { id: string; name: string; path: string; image: boolean }
-export type Phase = 'chat' | 'roles' | 'opinion' | 'rebuttal' | 'conclusion';
+export type Phase = 'summary' | 'chat' | 'roles' | 'opinion' | 'rebuttal' | 'conclusion';
 export interface Message {
   id: string;
   from: AgentId | 'user' | 'system';
@@ -67,11 +67,13 @@ export interface Room {
   updatedAt: number;
   messages: Message[];
   tasks: Task[];
+  /** 앞 대화 요약. upTo는 요약에 들어간 마지막 메시지 */
+  summary?: { text: string; upTo: string };
   /** AI가 크롬을 쓸 수 있는 방 */
   chrome?: boolean;
 }
 export interface TerminalInfo { id: string; projectId: string | null; shell: 'pwsh' | 'bash' }
-export type RoomSummary = Omit<Room, 'messages' | 'tasks' | 'chrome'>;
+export type RoomSummary = Omit<Room, 'messages' | 'tasks' | 'chrome' | 'summary'>;
 export interface LimitWindow { label: string; remaining: number; resets: string }
 export interface AgentLimit { agent: AgentId; windows: LimitWindow[]; error?: string }
 export interface AppState {

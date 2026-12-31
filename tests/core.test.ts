@@ -7,12 +7,13 @@ import { parseAgyBase, parseAgyModels, parseClaudeModels, parseCodexBase } from 
 import { parseClaude, parseCodex, parseGemini } from '../src/core/limits';
 import { chat, meeting, mentions, parseTasks, replaceTodo, type MeetingContext } from '../src/core/meeting';
 import { greeting } from '../src/renderer/greeting';
+import { filesFrom, meetingStart, SUMMARIZE_AT, talkSize, toSummarize, transcript } from '../src/core/context';
 import { Store } from '../src/core/store';
 import { chatTarget, type Room } from '../src/core/types';
 
 const room = (text = '안건'): Room => ({ id: 'r', title: 't', projectId: null, createdAt: 0, updatedAt: 0, tasks: [], messages: [{ id: 'm', from: 'user', text, at: 0 }] });
 const context = (ask: Ask, r = room(), abort = new AbortController()): MeetingContext =>
-  ({ room: r, agents: ['claude', 'codex', 'gemini'], cwd: '.', attachmentDir: '.', hasProject: false, signal: abort.signal, ask, changed() {}, busy() {} });
+  ({ room: r, agents: ['claude', 'codex', 'gemini'], cwd: '.', hasProject: false, signal: abort.signal, ask, changed() {}, busy() {} });
 
 const ROLES = '{"chair":"codex","roles":{"claude":"설계","codex":"구현","gemini":"대안"}}';
 const END = '결론입니다\n```json\n{"tasks":[{"id":"1","title":"A","assignee":"codex","detail":"d","dependsOn":["9"]},{"id":"2","title":"B","assignee":"claude","detail":"d","dependsOn":["1"]}]}\n```';
@@ -119,6 +120,68 @@ describe('CLI 연결', () => {
     expect(parseClaude(claude).map((w) => [w.label, w.remaining])).toEqual([['5시간', 77], ['주간', 95]]);
     expect(parseCodex('{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":1,"windowDurationMins":300,"resetsAt":1798717181},"secondary":{"usedPercent":28,"windowDurationMins":10080,"resetsAt":1799219919}}}}').map((w) => [w.label, w.remaining])).toEqual([['5시간', 99], ['주간', 72]]);
     expect(parseGemini('Gemini Models\tWeekly Limit Remaining\t99%\t2027-01-01T08:51:15Z')[0]).toMatchObject({ label: '주간', remaining: 99 });
+  });
+});
+
+describe('긴 대화', () => {
+  const long = (n: number, size = 2000): Room => ({ ...room(), messages: [...Array.from({ length: n }, (_, i) => ({ id: `m${i}`, from: i % 2 ? 'claude' as const : 'user' as const, text: `${i}번 `.padEnd(size, '가'), at: i })), { id: 'now', from: 'user' as const, text: '지금 질문', at: n }] });
+  it('짧으면 그대로 넘기고, 길면 앞부분만 요약한다', async () => {
+    const seen: { prompt: string; plain?: boolean }[] = [];
+    const ask: Ask = async (_a, i) => { seen.push(i); return i.plain ? '요약: 예산은 300만 원' : '답'; };
+    const small = { ...context(ask, long(5)), to: ['claude' as const] };
+    await chat(small);
+    expect(seen).toHaveLength(1);
+    seen.length = 0;
+    const big = { ...context(ask, long(20)), to: ['claude' as const] };
+    await chat(big);
+    expect(seen.map((i) => !!i.plain)).toEqual([true, false]);
+    expect(seen[1].prompt).toContain('예산은 300만 원');
+    expect(seen[1].prompt).toContain('지금 질문');
+    expect(seen[1].prompt).not.toContain('### 사용자\n0번');
+    expect(seen[1].prompt).toContain('19번');
+    expect(big.room.messages).toHaveLength(22);
+    expect(talkSize(big.room)).toBeLessThan(SUMMARIZE_AT / 2);
+    // 바로 다음 말에는 다시 요약하지 않는다
+    big.room.messages.push({ id: 'next', from: 'user', text: '또 질문', at: 99 });
+    seen.length = 0;
+    await chat(big);
+    expect(seen).toHaveLength(1);
+  });
+  it('다시 길어지면 앞 요약까지 합친다', async () => {
+    const r = long(20);
+    r.summary = { text: '옛 요약', upTo: 'm1' };
+    const seen: string[] = [];
+    await chat({ ...context(async (_a, i) => { if (i.plain) seen.push(i.prompt); return '새 요약'; }, r), to: ['claude'] });
+    expect(seen[0]).toContain('옛 요약');
+    expect(seen[0]).not.toContain('\n1번');
+    expect(r.summary.text).toBe('새 요약');
+  });
+  it('요약이 실패하면 다른 AI가 하고, 다 실패해도 답한다', async () => {
+    const r = long(20);
+    const all = context(async (a, i) => { if (i.plain && a === 'claude') throw new Error('한도'); return i.plain ? `${a} 요약` : '답'; }, r);
+    await chat({ ...all, to: ['claude', 'codex'] });
+    expect(r.summary?.text).toBe('codex 요약');
+    const none = long(40);
+    await chat({ ...context(async (_a, i) => { if (i.plain) throw new Error('한도'); expect(i.prompt.length).toBeLessThan(62_000); return '답'; }, none), to: ['claude'] });
+    expect(none.summary).toBeUndefined();
+    expect(none.messages.at(-1)).toMatchObject({ from: 'claude', text: '답' });
+  });
+  it('요약할 게 거의 없으면 매번 요약하지 않는다', () => {
+    const r = long(1, 100);
+    r.messages.at(-1)!.text = '큰 글'.padEnd(40_000, '나');
+    expect(toSummarize(r)).toEqual([]);
+  });
+  it('새로 올린 첨부만 붙이고 예전 것은 경로로 알려준다', async () => {
+    const file = (id: string) => ({ id, name: id, path: `C:/${id}.png`, image: true });
+    const r = room();
+    r.messages = [{ id: '1', from: 'user', text: '옛날', at: 0, attachments: [file('old')] }, { id: '2', from: 'claude', text: '네', at: 1 }, { id: '3', from: 'user', text: '이건?', at: 2, attachments: [file('new')] }];
+    let got: string[] = [];
+    await chat({ ...context(async (_a, i) => { got = i.attachments.map((a) => a.id); expect(i.prompt).toContain('C:/old.png'); return '답'; }, r), to: ['claude'] });
+    expect(got).toEqual(['new']);
+    expect(transcript({ messages: r.messages, summary: { text: '요약', upTo: '2' } })).toContain('[앞서 올린 첨부: C:/old.png]');
+    // 작업에는 회의를 연 메시지부터의 첨부를 붙인다
+    const m = [...r.messages, { id: '5', from: 'system' as const, text: '의장', at: 4, phase: 'roles' as const }, { id: '6', from: 'user' as const, text: '승인', at: 5 }];
+    expect(filesFrom(m, meetingStart(m)).map((a) => a.id)).toEqual(['new']);
   });
 });
 

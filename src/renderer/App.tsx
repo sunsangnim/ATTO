@@ -1,8 +1,9 @@
-import { ArrowUp, Check, CheckCheck, CircleHelp, FileText, Folder, FolderPlus, Gavel, Globe, Layers, Lightbulb, MessageCircle, Moon, Plus, RefreshCw, Server, Settings as Gear, Square, SquarePen, SquareTerminal, Sun, Swords, Trash2, UserCog, Users, X, type LucideIcon } from 'lucide-react';
+import { ArrowUp, Check, CheckCheck, CircleHelp, FileText, Folder, FolderPlus, FoldVertical, Gavel, Globe, Layers, Lightbulb, MessageCircle, Moon, Plus, RefreshCw, Server, Settings as Gear, Square, SquarePen, SquareTerminal, Sun, Swords, Trash2, UserCog, Users, X, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Markdown from 'react-markdown';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkGfm from 'remark-gfm';
+import { SUMMARIZE_AT, talkSize } from '../core/context';
 import { AGENTS, AGENT_NAME, type AgentId, type AgentLimit, type AppState, type Attachment, type Message, type Phase, type Request, type Room, type RoomSummary, type Upload } from '../core/types';
 import { Btn, Mark } from './Btn';
 import { Avatar, mediaUrl } from './Avatar';
@@ -15,8 +16,8 @@ import { Side } from './Side';
 import { Settings, useAgents } from './Settings';
 import { Terminals } from './Terminal';
 
-const PHASE: Record<Phase, string> = { chat: '대화', roles: '역할 정하는 중', opinion: '1. 의견', rebuttal: '2. 반박', conclusion: '3. 결론' };
-const PHASE_ICON: Record<Phase, LucideIcon> = { chat: MessageCircle, roles: UserCog, opinion: Lightbulb, rebuttal: Swords, conclusion: Gavel };
+const PHASE: Record<Phase, string> = { summary: '지난 대화를 요약하는 중', chat: '대화', roles: '역할 정하는 중', opinion: '1. 의견', rebuttal: '2. 반박', conclusion: '3. 결론' };
+const PHASE_ICON: Record<Phase, LucideIcon> = { summary: FoldVertical, chat: MessageCircle, roles: UserCog, opinion: Lightbulb, rebuttal: Swords, conclusion: Gavel };
 const time = (at: number) => new Date(at).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
 const nameOf = (m: Message) => (m.from === 'user' ? '나' : m.from === 'system' ? '' : AGENT_NAME[m.from]);
 const errorText = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -125,7 +126,7 @@ export function App() {
             </header>
             <Talk key={room.id} room={room} busy={now} avatars={state.avatars} onZoom={setZoom} />
             {requests.filter((r) => r.roomId === room.id).map((r) => <RequestCard key={r.id} request={r} avatars={state.avatars} />)}
-            <Composer key={`c${room.id}`} running={now.running} picker={picker} onSend={(t, f, m, tools) => attempt(() => window.api.send(room.id, t, f, m, tools))} onError={setError} />
+            <Composer key={`c${room.id}`} gauge={<Gauge room={room} />} running={now.running} picker={picker} onSend={(t, f, m, tools) => attempt(() => window.api.send(room.id, t, f, m, tools))} onError={setError} />
           </>
         )}
         <Terminals projectId={project?.id ?? null} visible={terminal && !!room} onClose={() => setTerminal(false)} attempt={attempt} />
@@ -196,6 +197,7 @@ function Talk({ room, busy, avatars, onZoom }: { room: Room; busy: Busy; avatars
                 {m.from === 'user' && <Avatar who="user" src={avatars.user} />}
               </div>
             )}
+            {m.id === room.summary?.upTo && <details className="summary"><summary title="여기까지는 AI에게 요약해서 넘겨요. 누르면 요약을 볼 수 있어요"><FoldVertical size={16} aria-hidden /><span>요약</span></summary><Markdown remarkPlugins={[remarkGfm, remarkCjkFriendly]} components={{ a: ({ children }) => <>{children}</> }}>{room.summary.text}</Markdown></details>}
           </div>
         );
       })}
@@ -209,7 +211,15 @@ function Talk({ room, busy, avatars, onZoom }: { room: Room; busy: Busy; avatars
   );
 }
 
-function Composer({ focusOn, running, picker: aiPicker, project, onSend, onError }: { /** 바뀌면 입력창에 커서를 둔다 */ focusOn?: string | null; running: boolean; picker: (meeting: boolean) => React.ReactNode; project?: React.ReactNode; onSend: (text: string, files: Upload[], mode: 'meeting' | 'chat', tools: boolean) => Promise<boolean>; onError: (e: string) => void }) {
+/** AI에게 넘기는 대화가 얼마나 찼는지 */
+function Gauge({ room }: { room: Room }) {
+  if (!room.messages.length) return null;
+  const used = Math.min(100, Math.round((talkSize(room) / SUMMARIZE_AT) * 100));
+  const label = `대화 ${used}% 참`;
+  return <span className="gauge" role="img" aria-label={label} title={`${label} · 다 차면 다음 메시지 때 앞 대화를 요약해요`}><svg viewBox="0 0 20 20" width={20} height={20} aria-hidden><circle cx="10" cy="10" r="7.5" /><circle className="on" cx="10" cy="10" r="7.5" pathLength={100} strokeDasharray={`${used} 100`} /></svg></span>;
+}
+
+function Composer({ focusOn, gauge, running, picker: aiPicker, project, onSend, onError }: { /** 바뀌면 입력창에 커서를 둔다 */ focusOn?: string | null; gauge?: React.ReactNode; running: boolean; picker: (meeting: boolean) => React.ReactNode; project?: React.ReactNode; onSend: (text: string, files: Upload[], mode: 'meeting' | 'chat', tools: boolean) => Promise<boolean>; onError: (e: string) => void }) {
   const [text, setText] = useState('');
   const [mode, setMode] = useState<'meeting' | 'chat'>('chat');
   const [files, setFiles] = useState<{ file: File; url: string | null }[]>([]);
@@ -254,6 +264,7 @@ function Composer({ focusOn, running, picker: aiPicker, project, onSend, onError
           onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); add(e.clipboardData.files); } }}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
         {project}
+        {gauge}
         {!running && <>
           <Btn icon={SquareTerminal} aria-pressed={tools} label="명령·SSH 쓰기" hint="AI가 쓰려 할 때마다 물어봐요" onClick={() => setTools(!tools)} />
           <div className="modes" role="group" aria-label="방식">

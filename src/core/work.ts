@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import * as git from './git';
-import { base, transcript } from './meeting';
+import { transcript } from './context';
+import { base } from './meeting';
 import { AGENT_NAME, type AgentId, type Room, type Task } from './types';
 
 export interface WorkContext {
@@ -109,7 +110,7 @@ export class Worker {
   private prompt(t: Task, note: string): string {
     return [
       base({ agent: t.assignee, hasProject: true, work: true, tools: true, chrome: this.ctx.chrome?.() }),
-      `<회의>\n${clip(transcript(this.ctx.room.messages), 30_000)}\n</회의>`,
+      `<회의>\n${transcript(this.ctx.room, 30_000)}\n</회의>`,
       `네가 맡은 작업: ${t.title}\n${t.detail}`,
       note && `추가 지시와 지금까지의 맥락:\n${note}\n작업 폴더에는 앞서 한 변경이 이미 들어 있어. 먼저 확인하고 이어서 해.`,
       '맡은 작업만 하고 범위를 넓히지 마. git 커밋은 앱이 하니까 하지 마. 끝나면 무엇을 바꿨는지, 확인한 것과 확인하지 못한 것을 짧게 보고해.',

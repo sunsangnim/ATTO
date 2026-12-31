@@ -7,6 +7,7 @@ import { ask } from '../core/agents';
 import { readLimit } from '../core/limits';
 import * as git from '../core/git';
 import { agentInfo, openLogin } from '../core/info';
+import { filesFrom, meetingStart } from '../core/context';
 import { chat, meeting } from '../core/meeting';
 import { Browser } from '../core/browser';
 import { Store } from '../core/store';
@@ -84,7 +85,7 @@ const gate: Gate = (r, signal) => new Promise((resolve) => {
 });
 
 async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: string; attachments: Attachment[]; signal: AbortSignal; tools: boolean; work: boolean; chrome?: boolean }) {
-  const common = { prompt: o.prompt, cwd: o.cwd, attachments: o.attachments, attachmentDir: store.attachmentDir(o.room.id), signal: o.signal, setting: store.agents[agent], work: o.work };
+  const common = { prompt: o.prompt, cwd: o.cwd, attachments: o.attachments, attachmentDir: o.room.messages.some((m) => m.attachments?.length) ? store.attachmentDir(o.room.id) : undefined, signal: o.signal, setting: store.agents[agent], work: o.work };
   const { room } = o;
   // 검토처럼 도구 없이 부르는 호출에는 크롬도 주지 않는다
   const chrome = !!room.chrome && o.chrome !== false;
@@ -119,7 +120,7 @@ function worker(roomId: string): Worker {
     changed: () => update(room),
     say: (from, text, error) => { room.messages.push({ id: randomUUID(), from, text, at: Date.now(), error }); update(room); },
     ask: (agent, prompt, cwd, work, signal) =>
-      askAgent(agent, { room, prompt, cwd, signal, work, tools: work, chrome: work, attachments: room.messages.flatMap((m) => m.attachments ?? []).slice(-10) }),
+      askAgent(agent, { room, prompt, cwd, signal, work, tools: work, chrome: work, attachments: filesFrom(room.messages, meetingStart(room.messages)) }),
   });
   workers.set(roomId, w);
   return w;
@@ -151,9 +152,9 @@ function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' |
       if (!agents.length) throw new Error('연결된 AI가 없어요. 설정에서 AI를 연결해 주세요');
       const ctx = {
         room, changed, busy, agents, to: chatTarget(store.chatWith, agents), tools, chrome: !!room.chrome, signal: state.abort.signal, hasProject: !!project,
-        ask: (agent: AgentId, i: { prompt: string; cwd: string; attachments: Attachment[] }) =>
-          askAgent(agent, { room, prompt: i.prompt, cwd: i.cwd, attachments: i.attachments, signal: state.abort.signal, tools, work: false }),
-        cwd: project?.path ?? join(store.root, 'empty'), attachmentDir: store.attachmentDir(roomId),
+        ask: (agent: AgentId, i: { prompt: string; cwd: string; attachments: Attachment[]; plain?: boolean }) =>
+          askAgent(agent, { room, prompt: i.prompt, cwd: i.cwd, attachments: i.attachments, signal: state.abort.signal, tools: tools && !i.plain, chrome: !i.plain, work: false }),
+        cwd: project?.path ?? join(store.root, 'empty'),
       };
       await (mode === 'meeting' ? meeting(ctx) : chat(ctx));
       if (mode === 'meeting') { store.saveMinutes(room); notify('회의가 끝났어요', room.title); }
