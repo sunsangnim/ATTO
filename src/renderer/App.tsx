@@ -337,7 +337,7 @@ function RequestCard({ request: r, avatars }: { request: Request; avatars: Avata
   return (
     <div className="request" role="group" aria-label={question ? '질문' : '승인 요청'}>
       <header><Avatar who={r.agent} src={avatars[r.agent]} size={28} /><strong>{AGENT_NAME[r.agent]}</strong><Mark size={18} icon={question ? CircleHelp : r.kind === 'ssh' ? Server : r.kind === 'site' ? Globe : r.kind === 'edit' ? FilePenLine : SquareTerminal} label={question ? '질문' : r.kind === 'ssh' ? '서버에서 명령 실행' : r.kind === 'site' ? '크롬으로 이 사이트 열기' : r.kind === 'edit' ? '프로젝트 파일 고치기' : 'PC에서 명령 실행'} /></header>
-      {question ? <p>{r.text}</p> : <><pre>{r.text}</pre><small>{r.where}</small></>}
+      {question ? <p>{r.text}</p> : <><pre>{r.text}</pre><small>{r.where}</small>{r.note && <small className="note">{r.note}</small>}</>}
       <div className="bar">
         <input value={text} aria-label={question ? '답' : '거부 이유'} placeholder={question ? '답' : '거부 이유'} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (question && e.key === 'Enter' && !e.nativeEvent.isComposing && text.trim()) void reply(true); }} />
         {question ? <Btn icon={ArrowUp} className="primary" label="답하기" disabled={!text.trim()} onClick={() => reply(true)} /> : <>

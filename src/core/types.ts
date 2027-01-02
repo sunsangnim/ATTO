@@ -58,6 +58,8 @@ export interface Request {
   kind: 'command' | 'ssh' | 'question' | 'site' | 'edit';
   text: string;
   where: string;
+  /** 사용자가 알고 정해야 할 점 */
+  note?: string;
 }
 export interface Answer { allow: boolean; always?: boolean; text?: string }
 export interface GitFile { path: string; code: string; risky: boolean }

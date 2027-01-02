@@ -30,6 +30,8 @@ export class Store {
   servers: SshServer[];
   chatWith: AppState['chatWith'];
   approval: AppState['approval'];
+  /** 폴더마다, 사용자가 보지 않은 채 AI가 고친 것. 다음 명령을 사용자가 허용하면 지운다 */
+  unseen: Record<string, string[]>;
   theme: AppState['theme'];
   suggest: boolean;
   private rooms = new Map<string, Room>();
@@ -47,6 +49,7 @@ export class Store {
     this.servers = settings?.servers ?? [];
     this.chatWith = settings?.chatWith ?? 'claude';
     this.approval = APPROVALS.includes(settings?.approval) ? settings.approval : 'ask';
+    this.unseen = settings?.unseen ?? {};
     this.theme = settings?.theme ?? 'system';
     this.suggest = settings?.suggest ?? true;
     this.custom = settings?.custom ?? [];
@@ -82,7 +85,7 @@ export class Store {
 
   saveSettings() {
     this.sortTop();
-    this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, top: this.top, panel: this.panel, nav: this.nav, avatars: this.avatars, agents: this.agents, custom: this.custom, servers: this.servers, chatWith: this.chatWith, approval: this.approval, theme: this.theme, suggest: this.suggest });
+    this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, top: this.top, panel: this.panel, nav: this.nav, avatars: this.avatars, agents: this.agents, custom: this.custom, servers: this.servers, chatWith: this.chatWith, approval: this.approval, unseen: this.unseen, theme: this.theme, suggest: this.suggest });
   }
 
   state(): AppState {

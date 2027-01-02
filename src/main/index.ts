@@ -11,7 +11,7 @@ import { agentInfo, openLogin } from '../core/info';
 import { filesFrom, meetingStart } from '../core/context';
 import { chat, meeting } from '../core/meeting';
 import { Browser } from '../core/browser';
-import { decide, isAllowed, judgePrompt } from '../core/approve';
+import { classify, decide, isAllowed, judgePrompt } from '../core/approve';
 import { cleanSuggestion, lightSetting, suggestPrompt } from '../core/suggest';
 import { Store } from '../core/store';
 import { openTools, sshArgs, sshRun, type Gate, type ToolOptions } from '../core/tools';
@@ -89,17 +89,35 @@ function record(r: Omit<Request, 'id'>, a: Answer, by = '') {
   update(room);
 }
 const keyOf = (r: Omit<Request, 'id'>) => JSON.stringify([r.roomId, r.agent, r.kind, r.where, r.text]);
-/** 이번 차례에 사용자가 보지 않은 파일 수정이 있었던 방 */
-const touched = new Set<string>();
-/** 승인 모드에 따라 묻지 않고 허용하거나 사용자에게 묻는다. work는 AI가 파일을 마음대로 고치는 작업이다 */
-const gate = async (r: Omit<Request, 'id'>, signal?: AbortSignal, work = false): Promise<Answer> => {
+/** 사용자가 보지 않은 채 바뀐 것을 폴더별로 적어 둔다. 대화방을 바꾸거나 앱을 다시 켜도 남는다 */
+function unseen(cwd: string, what: string) {
+  const list = store.unseen[cwd] ?? [];
+  if (list.includes(what)) return;
+  store.unseen[cwd] = [...list, what];
+  store.saveSettings();
+}
+/** 승인 모드에 따라 묻지 않고 허용하거나 사용자에게 묻는다. cwd는 AI가 일하는 폴더, work는 AI가 파일을 마음대로 고치는 작업이다 */
+const gate = async (r: Omit<Request, 'id'>, signal?: AbortSignal, cwd = '', work = false): Promise<Answer> => {
   if (r.kind !== 'question' && always.has(keyOf(r))) return { allow: true };
-  const now = () => decide(store.approval, r, work || touched.has(r.roomId));
+  const now = () => decide(store.approval, r, work || !!store.unseen[cwd]?.length);
   const how = now();
   // 살펴보는 사이에 모드를 바꿨으면 바꾼 모드를 따른다
   const ok = how === 'allow' || (how === 'judge' && (await judge(r, signal)) && now() !== 'user');
-  if (!ok || signal?.aborted) return askUser(r, signal);
-  if (r.kind === 'edit') touched.add(r.roomId);
+  if (!ok || signal?.aborted) {
+    const shown = r.kind === 'command' ? store.unseen[cwd] ?? [] : [];
+    const note = shown.length ? `아직 확인하지 않은 변경이 있어요: ${shown.slice(0, 8).join(', ')}${shown.length > 8 ? ` 외 ${shown.length - 8}개` : ''}` : undefined;
+    const a = await askUser({ ...r, note }, signal);
+    if (a.allow && shown.length) {
+      // 카드가 떠 있는 동안 새로 생긴 변경은 남긴다
+      const left = (store.unseen[cwd] ?? []).filter((x) => !shown.includes(x));
+      if (left.length) store.unseen[cwd] = left; else delete store.unseen[cwd];
+      store.saveSettings();
+    }
+    return a;
+  }
+  if (r.kind === 'edit') unseen(cwd, r.where);
+  // 전체 액세스로 실행한 명령은 무엇을 바꿨는지 아무도 살펴보지 않았다
+  else if (r.kind === 'command' && how === 'allow' && !work && classify(r.text, cwd) !== 'safe') unseen(cwd, `명령 ${r.text.slice(0, 60)}`);
   record(r, { allow: true }, how === 'judge' ? '대신 승인' : '자동 허용');
   return { allow: true };
 };
@@ -154,7 +172,7 @@ async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: st
   };
   const options: ToolOptions = {
     commands: o.tools, browser: session, share,
-    roomId: o.room.id, agent, cwd: o.cwd, work: o.work, askEdits: o.edit, servers: store.servers, gate: (r, signal) => gate(r, signal, o.work), signal: o.signal,
+    roomId: o.room.id, agent, cwd: o.cwd, work: o.work, askEdits: o.edit, servers: store.servers, gate: (r, signal) => gate(r, signal, o.cwd, o.work), signal: o.signal,
     dir: join(store.root, 'tools'), runtime: { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } },
   };
   try {
@@ -214,7 +232,6 @@ function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' |
 
   const state: Running = { abort: new AbortController(), typing: [], phase: null };
   running.set(roomId, state);
-  touched.delete(roomId);
   const project = store.project(room.projectId);
   const busy = (typing: AgentId[], phase: Phase) => {
     Object.assign(state, { typing, phase });
