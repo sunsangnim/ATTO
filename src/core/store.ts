@@ -18,6 +18,7 @@ function place<T>(list: T[], item: T, target: T, after: boolean): T[] {
 /** key는 윈도우 계정으로 암호화한 값이고 화면에는 보내지 않는다 */
 export type SavedAgent = CustomAgent & { key?: string };
 
+export interface Unseen { what: string; id: string }
 export class Store {
   private projects: Project[] = [];
   private groups: Group[] = [];
@@ -31,7 +32,7 @@ export class Store {
   chatWith: AppState['chatWith'];
   approval: AppState['approval'];
   /** 폴더마다, 사용자가 보지 않은 채 AI가 고친 것. 다음 명령을 사용자가 허용하면 지운다 */
-  unseen: Record<string, string[]>;
+  unseen: Record<string, Unseen[]>;
   theme: AppState['theme'];
   suggest: boolean;
   private rooms = new Map<string, Room>();
@@ -49,7 +50,8 @@ export class Store {
     this.servers = settings?.servers ?? [];
     this.chatWith = settings?.chatWith ?? 'claude';
     this.approval = APPROVALS.includes(settings?.approval) ? settings.approval : 'ask';
-    this.unseen = settings?.unseen ?? {};
+    // 0.1.26은 글자만 저장했다
+    this.unseen = Object.fromEntries(Object.entries(settings?.unseen ?? {}).map(([k, v]) => [k, (v as (string | Unseen)[]).map((x) => (typeof x === 'string' ? { what: x, id: '' } : x))]));
     this.theme = settings?.theme ?? 'system';
     this.suggest = settings?.suggest ?? true;
     this.custom = settings?.custom ?? [];
@@ -86,6 +88,19 @@ export class Store {
   saveSettings() {
     this.sortTop();
     this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, top: this.top, panel: this.panel, nav: this.nav, avatars: this.avatars, agents: this.agents, custom: this.custom, servers: this.servers, chatWith: this.chatWith, approval: this.approval, unseen: this.unseen, theme: this.theme, suggest: this.suggest });
+  }
+
+  /** 같은 것을 또 고치면 새 번호를 붙인다. 사용자가 본 것은 앞의 수정이기 때문이다 */
+  addUnseen(cwd: string, what: string) {
+    this.unseen[cwd] = [...(this.unseen[cwd] ?? []).filter((x) => x.what !== what), { what, id: randomUUID() }];
+    this.saveSettings();
+  }
+
+  /** 사용자에게 보여 준 것만 지운다 */
+  clearUnseen(cwd: string, shown: Unseen[]) {
+    const left = (this.unseen[cwd] ?? []).filter((x) => !shown.some((y) => y.what === x.what && y.id === x.id));
+    if (left.length) this.unseen[cwd] = left; else delete this.unseen[cwd];
+    this.saveSettings();
   }
 
   state(): AppState {

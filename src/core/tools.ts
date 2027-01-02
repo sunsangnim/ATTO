@@ -74,7 +74,9 @@ export async function sshRun(s: SshServer, command: string, firstTime = false, s
 
 function shell(file: string, args: string[], cwd: string, signal?: AbortSignal): Promise<{ code: number | null; text: string }> {
   return new Promise((ok, fail) => {
-    const child = spawn(file, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    // git이 저장소 설정의 fsmonitor나, 읽기만 할 때의 훅을 실행하지 않게 한다
+    const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: 'false' };
+    const child = spawn(file, args, { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let text = '';
     let note = '';
     const stop = (why: string) => { note = `\n(${why})`; if (child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }); };
