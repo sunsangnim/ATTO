@@ -1,6 +1,6 @@
-import { Bot, Info, KeyRound, Link, Plus, RefreshCw } from 'lucide-react';
+import { Link, Plus, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
-import { Btn, Mark } from './Btn';
+import { Btn } from './Btn';
 
 /** 자주 쓰는 곳. 목록에 없어도 OpenAI 호환 주소면 직접 적어서 쓴다 */
 const PLACES = [
@@ -40,16 +40,13 @@ export function AddAgent({ attempt, onAdded }: { attempt: (fn: () => Promise<unk
   };
   const label = models ? (busy ? '답을 받아 보는 중' : '확인하고 추가') : busy ? '연결하는 중' : '연결해서 모델 보기';
   return (
-    <>
-      <h3><Bot size={16} aria-label="다른 AI" />다른 AI<Mark icon={Info} label="OpenAI 호환 API면 다 연결돼요. 대화와 AI가 읽은 파일이 그 서버로 가고, 유료 API는 쓴 만큼 요금이 나와요. 키는 이 컴퓨터에 암호화해서 저장해요" /></h3>
-      <form className="row wrap" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-        <div className="places" role="group" aria-label="자주 쓰는 곳">{PLACES.map((p) => <button key={p.name} type="button" disabled={busy} aria-pressed={form.url === p.url} onClick={() => { setForm({ ...EMPTY, ...p }); setModels(null); }}>{p.name}</button>)}</div>
-        <input required disabled={busy} aria-label="AI 이름" placeholder="이름" maxLength={30} value={form.name} onChange={(e) => change({ name: e.target.value })} />
-        <input required disabled={busy} className="wide" aria-label="API 주소" placeholder="https://…/v1" value={form.url} onChange={(e) => change({ url: e.target.value })} />
-        <label title="API 키 · 내 컴퓨터에서 도는 AI는 비워 두세요"><KeyRound size={16} aria-hidden /><input disabled={busy} type="password" autoComplete="off" aria-label="API 키" placeholder="API 키" value={form.key} onChange={(e) => change({ key: e.target.value })} /></label>
-        {models && <><input required disabled={busy} className="wide" list="api-models" aria-label="모델" placeholder={models.length ? `모델 고르기 (${models.length}개)` : '모델 이름'} value={form.model} onChange={(e) => change({ model: e.target.value })} /><datalist id="api-models">{models.map((m) => <option key={m} value={m} />)}</datalist></>}
-        <Btn icon={busy ? RefreshCw : models ? Plus : Link} type="submit" size={16} className={`primary ${busy ? 'spin' : ''}`} disabled={busy} label={label} />
-      </form>
-    </>
+    <form className="card form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      <div className="places" role="group" aria-label="자주 쓰는 곳">{PLACES.map((p) => <button key={p.name} type="button" disabled={busy} aria-pressed={form.url === p.url} onClick={() => { setForm({ ...EMPTY, ...p }); setModels(null); }}>{p.name}</button>)}</div>
+      <label><span>이름</span><input required disabled={busy} aria-label="AI 이름" placeholder="대화에 보일 이름" maxLength={30} value={form.name} onChange={(e) => change({ name: e.target.value })} /></label>
+      <label><span>API 주소</span><input required disabled={busy} aria-label="API 주소" placeholder="https://…/v1" value={form.url} onChange={(e) => change({ url: e.target.value })} /></label>
+      <label><span>API 키</span><input disabled={busy} type="password" autoComplete="off" aria-label="API 키" placeholder="내 컴퓨터에서 도는 AI는 비워 두세요" value={form.key} onChange={(e) => change({ key: e.target.value })} /></label>
+      {models && <label><span>모델</span><input required disabled={busy} list="api-models" aria-label="모델" placeholder={models.length ? `모델 고르기 (${models.length}개)` : '모델 이름'} value={form.model} onChange={(e) => change({ model: e.target.value })} /><datalist id="api-models">{models.map((m) => <option key={m} value={m} />)}</datalist></label>}
+      <Btn icon={busy ? RefreshCw : models ? Plus : Link} type="submit" size={16} className={`primary ${busy ? 'spin' : ''}`} disabled={busy} label={label}>{label}</Btn>
+    </form>
   );
 }

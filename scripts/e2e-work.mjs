@@ -34,6 +34,7 @@ const tags = async () => (await page.locator('.tag').allInnerTexts()).join(',');
 try {
   await page.locator('.limit').nth(2).waitFor({ timeout: 40_000 });
   await page.getByRole('button', { name: /^설정/ }).click();
+  await page.getByRole('button', { name: 'AI 연결', exact: true }).click();
   await page.locator('dialog select').first().waitFor();
   await shot('1-settings.png');
   await page.locator('dialog section').nth(2).getByRole('button', { name: '연결 해제' }).click();

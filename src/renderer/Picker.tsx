@@ -1,17 +1,11 @@
-import { Brain, Check, ChevronDown, FilePenLine, Hand, RefreshCw, Search, ShieldAlert, ShieldCheck, UserCog, Users, type LucideIcon } from 'lucide-react';
+import { Brain, Check, ChevronDown, RefreshCw, Search, ShieldAlert, UserCog, Users } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AGENT_NAME, APPROVALS, chatTarget, type AgentId, type AgentInfo, type Approval, type AppState } from '../core/types';
+import { AGENT_NAME, APPROVALS, chatTarget, type AgentId, type AgentInfo, type AppState } from '../core/types';
+import { APPROVAL } from './approval';
 import { Avatar } from './Avatar';
 import { Btn } from './Btn';
 import { ModelRows, PickSkeleton } from './Skeleton';
 import { EFFORT, withModel } from './Settings';
-
-const APPROVAL: Record<Approval, { icon: LucideIcon; name: string; hint: string }> = {
-  ask: { icon: Hand, name: '승인 요청', hint: '파일 수정과 명령을 매번 물어봐요' },
-  edit: { icon: FilePenLine, name: '편집 허용', hint: '프로젝트 파일은 바로 고치고, 명령은 물어봐요' },
-  auto: { icon: ShieldCheck, name: '대신 승인', hint: '읽기 명령은 바로, 나머지는 다른 AI가 보고 허용해요. 위험하거나 애매하면 물어봐요' },
-  full: { icon: ShieldAlert, name: '전체 액세스', hint: '파일 수정, 명령, SSH, 사이트를 묻지 않고 허용해요' },
-};
 
 /** 지금 쓰는 모델. 고르지 않았으면 CLI의 기본 모델이다 */
 export function modelOf(state: AppState, i: AgentInfo) {

@@ -16,7 +16,7 @@ import { Dot, Sessions } from './Sessions';
 import { Picker } from './Picker';
 import { AppSkeleton, LimitBars, LimitRows, visibly } from './Skeleton';
 import { Side } from './Side';
-import { Settings, useAgents } from './Settings';
+import { Settings, useAgents, type Page } from './Settings';
 import { Terminals } from './Terminal';
 
 const PHASE: Record<Phase, string> = { summary: '지난 대화를 요약하는 중', chat: '대화', roles: '역할 정하는 중', opinion: '1. 의견', rebuttal: '2. 반박', conclusion: '3. 결론' };
@@ -36,7 +36,7 @@ export function App() {
   const [zoom, setZoom] = useState<Attachment | null>(null);
   const [error, setError] = useState('');
   const [requests, setRequests] = useState<Request[]>([]);
-  const [settings, setSettings] = useState(false);
+  const [settings, setSettings] = useState<Page | null>(null);
   const [terminal, setTerminal] = useState(false);
   const { infos, checking, again, refresh, reload } = useAgents();
   const [updates, setUpdates] = useState<AgentUpdate[]>([]);
@@ -94,7 +94,7 @@ export function App() {
 
   if (!state) return <><TitleBar /><AppSkeleton /></>;
   const agents = AGENTS.filter((a) => state.agents[a]?.enabled && infos.find((i) => i.agent === a)?.loggedIn);
-  const picker = (meeting: boolean) => <Picker state={state} infos={infos} agents={agents} checking={checking} again={again} meeting={meeting} refresh={refresh} onSettings={() => setSettings(true)} attempt={attempt} />;
+  const picker = (meeting: boolean) => <Picker state={state} infos={infos} agents={agents} checking={checking} again={again} meeting={meeting} refresh={refresh} onSettings={() => setSettings('ai')} attempt={attempt} />;
   const project = state.projects.find((p) => p.id === (room ? room.projectId : home));
   /** 왼쪽에서 고른 프로젝트. 대화를 보고 있으면 그 대화의 프로젝트다 */
   const here = room ? room.projectId : home;
@@ -108,8 +108,8 @@ export function App() {
   return (
     <>
     <TitleBar
-      left={<Btn icon={nav ? PanelLeftClose : PanelLeftOpen} size={17} aria-expanded={nav} label={nav ? '왼쪽 칸 접기' : '왼쪽 칸 펼치기'} onClick={() => attempt(() => window.api.setPrefs({ nav: !nav }))} />}
-      right={<Btn icon={panel ? PanelRightClose : PanelRightOpen} size={17} aria-expanded={panel} label={panel ? '오른쪽 칸 접기' : '오른쪽 칸 펼치기'} onClick={() => attempt(() => window.api.setPrefs({ panel: !panel }))} />} />
+      left={!settings && <Btn icon={nav ? PanelLeftClose : PanelLeftOpen} size={17} aria-expanded={nav} label={nav ? '왼쪽 칸 접기' : '왼쪽 칸 펼치기'} onClick={() => attempt(() => window.api.setPrefs({ nav: !nav }))} />}
+      right={!settings && <Btn icon={panel ? PanelRightClose : PanelRightOpen} size={17} aria-expanded={panel} label={panel ? '오른쪽 칸 접기' : '오른쪽 칸 펼치기'} onClick={() => attempt(() => window.api.setPrefs({ panel: !panel }))} />} />
     <div className="app">
       <aside className={state.nav ? 'side' : 'side shut'} aria-label="프로젝트와 설정">
         <div className="side-top">
@@ -123,7 +123,7 @@ export function App() {
           alive={(r) => <Dot key={r.id} {...status(r.id)} />}
           onRemoved={(id) => { if (room?.projectId === id || (!room && home === id)) goHome(null); else if (home === id) setHome(null); }}
         />}
-        <Limits agents={agents} expected={AGENTS.filter((a) => state.agents[a]?.enabled).length} checking={checking} avatars={state.avatars} updates={updates.filter((u) => u.available && state.agents[u.agent]?.enabled).length} onSettings={() => setSettings(true)} onError={setError} />
+        <Limits agents={agents} expected={AGENTS.filter((a) => state.agents[a]?.enabled).length} checking={checking} avatars={state.avatars} updates={updates.filter((u) => u.available && state.agents[u.agent]?.enabled).length} onSettings={setSettings} onError={setError} />
       </aside>
 
       <main>
@@ -165,7 +165,7 @@ export function App() {
 
       <Side room={room} project={project} agents={agents} avatars={state.avatars} attempt={attempt} open={panel} onOpen={() => attempt(() => window.api.setPrefs({ panel: true }))}
         sessions={<Sessions key={here ?? 'none'} name={project?.name ?? '대화'} rooms={state.rooms.filter((r) => r.projectId === here)} active={room?.id} status={status} onOpen={open} onNew={() => goHome(here)} onDelete={remove} />} />
-      {settings && <Settings state={state} infos={infos} updates={updates} checking={checking} again={again} refresh={async () => { await Promise.all([refresh(), checkUpdates()]); }} reload={reload} onClose={() => setSettings(false)} />}
+      {settings && <Settings first={settings} state={state} infos={infos} updates={updates} checking={checking} again={again} refresh={async () => { await Promise.all([refresh(), checkUpdates()]); }} reload={reload} onClose={() => setSettings(null)} />}
       {zoom && <div className="zoom" role="dialog" aria-label={zoom.name} onClick={() => setZoom(null)}><img src={mediaUrl(zoom.path)} alt={zoom.name} /></div>}
     </div>
     </>
@@ -358,7 +358,7 @@ function useDark() {
 
 const short = (label: string) => label.replace('시간', 'h').replace('주간', '7d');
 
-function Limits({ agents, expected, checking, avatars, updates, onSettings, onError }: { agents: AgentId[]; expected: number; checking: boolean; avatars: Avatars; updates: number; onSettings: () => void; onError: (e: string) => void }) {
+function Limits({ agents, expected, checking, avatars, updates, onSettings, onError }: { agents: AgentId[]; expected: number; checking: boolean; avatars: Avatars; updates: number; onSettings: (page: Page) => void; onError: (e: string) => void }) {
   const dark = useDark();
   const [limits, setLimits] = useState<Partial<Record<AgentId, AgentLimit>>>({});
   const list = agents.join();
@@ -391,7 +391,7 @@ function Limits({ agents, expected, checking, avatars, updates, onSettings, onEr
           </div>
         </div>
       ))}
-      <div className="foot"><Btn icon={Gear} className={updates ? 'news' : ''} label="설정" hint={updates ? `업데이트할 AI ${updates}개` : 'AI 연결, 모델, 서버'} onClick={onSettings} /><Btn icon={dark ? Sun : Moon} label={dark ? '밝은 화면으로' : '어두운 화면으로'} onClick={() => window.api.setPrefs({ theme: dark ? 'light' : 'dark' }).catch((e) => onError(errorText(e)))} /><span className="grow" /><Btn icon={RefreshCw} size={16} className={waiting.length ? 'spin' : ''} disabled={!!waiting.length || !agents.length} label={waiting.length ? '한도 확인 중' : '한도 새로고침'} hint={at ? `${time(at)}에 확인했어요` : undefined} onClick={() => refresh(true)} /></div>
+      <div className="foot"><Btn icon={Gear} className={updates ? 'news' : ''} label="설정" hint={updates ? `업데이트할 AI ${updates}개` : 'AI 연결, 모델, 서버'} onClick={() => onSettings(updates ? 'ai' : 'general')} /><Btn icon={dark ? Sun : Moon} label={dark ? '밝은 화면으로' : '어두운 화면으로'} onClick={() => window.api.setPrefs({ theme: dark ? 'light' : 'dark' }).catch((e) => onError(errorText(e)))} /><span className="grow" /><Btn icon={RefreshCw} size={16} className={waiting.length ? 'spin' : ''} disabled={!!waiting.length || !agents.length} label={waiting.length ? '한도 확인 중' : '한도 새로고침'} hint={at ? `${time(at)}에 확인했어요` : undefined} onClick={() => refresh(true)} /></div>
     </div>
   );
 }
