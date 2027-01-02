@@ -14,7 +14,7 @@ import { Mic } from './Mic';
 import { Badge, Nav, Rail } from './Nav';
 import { Dot, Sessions } from './Sessions';
 import { Picker } from './Picker';
-import { AppSkeleton, LimitBars, LimitRows } from './Skeleton';
+import { AppSkeleton, LimitBars, LimitRows, visibly } from './Skeleton';
 import { Side } from './Side';
 import { Settings, useAgents } from './Settings';
 import { Terminals } from './Terminal';
@@ -38,7 +38,7 @@ export function App() {
   const [requests, setRequests] = useState<Request[]>([]);
   const [settings, setSettings] = useState(false);
   const [terminal, setTerminal] = useState(false);
-  const { infos, checking, refresh, reload } = useAgents();
+  const { infos, checking, again, refresh, reload } = useAgents();
   const [updates, setUpdates] = useState<AgentUpdate[]>([]);
   const checkUpdates = useCallback(() => window.api.updates().then(setUpdates, () => {}), []);
   useEffect(() => { void checkUpdates(); const t = setInterval(checkUpdates, 6 * 60 * 60_000); return () => clearInterval(t); }, [checkUpdates]);
@@ -91,7 +91,7 @@ export function App() {
 
   if (!state) return <><TitleBar /><AppSkeleton /></>;
   const agents = AGENTS.filter((a) => state.agents[a]?.enabled && infos.find((i) => i.agent === a)?.loggedIn);
-  const picker = (meeting: boolean) => <Picker state={state} infos={infos} agents={agents} checking={checking} meeting={meeting} refresh={refresh} onSettings={() => setSettings(true)} attempt={attempt} />;
+  const picker = (meeting: boolean) => <Picker state={state} infos={infos} agents={agents} checking={checking} again={again} meeting={meeting} refresh={refresh} onSettings={() => setSettings(true)} attempt={attempt} />;
   const project = state.projects.find((p) => p.id === (room ? room.projectId : home));
   /** 왼쪽에서 고른 프로젝트. 대화를 보고 있으면 그 대화의 프로젝트다 */
   const here = room ? room.projectId : home;
@@ -159,7 +159,7 @@ export function App() {
 
       <Side room={room} project={project} agents={agents} avatars={state.avatars} attempt={attempt} open={panel} onOpen={() => attempt(() => window.api.setPrefs({ panel: true }))}
         sessions={<Sessions key={here ?? 'none'} name={project?.name ?? '대화'} rooms={state.rooms.filter((r) => r.projectId === here)} active={room?.id} status={status} onOpen={open} onNew={() => goHome(here)} onDelete={remove} />} />
-      {settings && <Settings state={state} infos={infos} updates={updates} checking={checking} refresh={async () => { await Promise.all([refresh(), checkUpdates()]); }} reload={reload} onClose={() => setSettings(false)} />}
+      {settings && <Settings state={state} infos={infos} updates={updates} checking={checking} again={again} refresh={async () => { await Promise.all([refresh(), checkUpdates()]); }} reload={reload} onClose={() => setSettings(false)} />}
       {zoom && <div className="zoom" role="dialog" aria-label={zoom.name} onClick={() => setZoom(null)}><img src={mediaUrl(zoom.path)} alt={zoom.name} /></div>}
     </div>
     </>
@@ -352,29 +352,42 @@ function useDark() {
   return useSyncExternalStore((fn) => { DARK.addEventListener('change', fn); return () => DARK.removeEventListener('change', fn); }, () => DARK.matches);
 }
 
+const short = (label: string) => label.replace('시간', 'h').replace('주간', '7d');
+
 function Limits({ agents, expected, checking, avatars, updates, onSettings, onError }: { agents: AgentId[]; expected: number; checking: boolean; avatars: Avatars; updates: number; onSettings: () => void; onError: (e: string) => void }) {
   const dark = useDark();
   const [limits, setLimits] = useState<Partial<Record<AgentId, AgentLimit>>>({});
   const list = agents.join();
-  const refresh = useCallback(() => { for (const a of list.split(',').filter((x) => BUILTIN.includes(x))) void window.api.limit(a).then((l) => setLimits((x) => ({ ...x, [a]: l }))); }, [list]);
-  useEffect(() => { refresh(); const t = setInterval(refresh, 5 * 60_000); return () => clearInterval(t); }, [refresh]);
+  /** 버튼을 눌러 다시 읽는 중인 AI. 5분마다 하는 확인은 조용히 한다 */
+  const [waiting, setWaiting] = useState<AgentId[]>([]);
+  const [at, setAt] = useState(0);
+  const refresh = useCallback(async (byUser = false) => {
+    const all = list.split(',').filter((x) => BUILTIN.includes(x));
+    if (byUser) setWaiting(all);
+    await Promise.all(all.map(async (a) => {
+      try { const work = window.api.limit(a), l = await (byUser ? visibly(work) : work); setLimits((x) => ({ ...x, [a]: l })); } catch { /* 다음 확인 때 다시 읽는다 */ }
+      if (byUser) setWaiting((w) => w.filter((x) => x !== a));
+    }));
+    if (all.length) setAt(Date.now());
+  }, [list]);
+  useEffect(() => { void refresh(); const t = setInterval(refresh, 5 * 60_000); return () => clearInterval(t); }, [refresh]);
   return (
     <div className="limits">
       {!agents.length && (checking ? <LimitRows count={expected} /> : <small><Mark icon={UserCog} label="연결된 AI가 없어요. 설정에서 연결해 주세요" /></small>)}
       {agents.map((a) => (
-        <div key={a} className="limit" title={[AGENT_NAME[a], ...(limits[a]?.windows ?? []).map((w) => `${w.label} ${w.remaining}% 남음`)].join('\n')}>
+        <div key={a} className={`limit ${waiting.includes(a) ? 'wait' : ''}`} title={[AGENT_NAME[a], ...(limits[a]?.windows ?? []).map((w) => `${w.label} ${w.remaining}% 남음`)].join('\n')}>
           <Avatar who={a} src={avatars[a]} size={30} />
           <div className="grow">
             <strong className="sr">{AGENT_NAME[a]}</strong>
-            {!BUILTIN.includes(a) ? <small>{AGENT_NAME[a]}</small> : !limits[a] ? <LimitBars /> : limits[a].error ? <small title={limits[a].error}>?</small> : limits[a].windows.map((w) => (
+            {!BUILTIN.includes(a) ? <small>{AGENT_NAME[a]}</small> : !limits[a] || waiting.includes(a) ? <LimitBars labels={limits[a]?.windows.map((w) => short(w.label))} /> : limits[a].error ? <small title={limits[a].error}>?</small> : limits[a].windows.map((w) => (
               <div key={w.label} className="meter" title={`${AGENT_NAME[a]} ${w.label} 한도 ${w.remaining}% 남음 · ${w.resets}에 초기화`}>
-                <span>{w.label.replace('시간', 'h').replace('주간', '7d')}</span><div><i className={w.remaining < 20 ? 'low' : ''} style={{ width: `${w.remaining}%` }} /></div><b>{w.remaining}%</b>
+                <span>{short(w.label)}</span><div><i className={w.remaining < 20 ? 'low' : ''} style={{ width: `${w.remaining}%` }} /></div><b>{w.remaining}%</b>
               </div>
             ))}
           </div>
         </div>
       ))}
-      <div className="foot"><Btn icon={Gear} className={updates ? 'news' : ''} label="설정" hint={updates ? `업데이트할 AI ${updates}개` : 'AI 연결, 모델, 서버'} onClick={onSettings} /><Btn icon={dark ? Sun : Moon} label={dark ? '밝은 화면으로' : '어두운 화면으로'} onClick={() => window.api.setPrefs({ theme: dark ? 'light' : 'dark' }).catch((e) => onError(errorText(e)))} /><span className="grow" /><Btn icon={RefreshCw} size={16} label="한도 새로고침" onClick={refresh} /></div>
+      <div className="foot"><Btn icon={Gear} className={updates ? 'news' : ''} label="설정" hint={updates ? `업데이트할 AI ${updates}개` : 'AI 연결, 모델, 서버'} onClick={onSettings} /><Btn icon={dark ? Sun : Moon} label={dark ? '밝은 화면으로' : '어두운 화면으로'} onClick={() => window.api.setPrefs({ theme: dark ? 'light' : 'dark' }).catch((e) => onError(errorText(e)))} /><span className="grow" /><Btn icon={RefreshCw} size={16} className={waiting.length ? 'spin' : ''} disabled={!!waiting.length || !agents.length} label={waiting.length ? '한도 확인 중' : '한도 새로고침'} hint={at ? `${time(at)}에 확인했어요` : undefined} onClick={() => refresh(true)} /></div>
     </div>
   );
 }

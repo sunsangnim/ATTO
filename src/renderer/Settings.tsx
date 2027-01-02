@@ -4,17 +4,20 @@ import { AGENTS, AGENT_NAME, BUILTIN, type AgentId, type AgentInfo, type AgentSe
 import { Avatar } from './Avatar';
 import { AddAgent } from './AddAgent';
 import { Btn, Mark } from './Btn';
-import { SettingsRows } from './Skeleton';
+import { SettingsRows, visibly } from './Skeleton';
 
 export function useAgents() {
   const [infos, setInfos] = useState<AgentInfo[]>([]);
   const [checking, setChecking] = useState(true);
-  const load = useCallback(async (again: boolean) => {
+  /** 사용자가 새로고침을 눌러 다시 확인하는 중 */
+  const [again, setAgain] = useState(false);
+  const load = useCallback(async (force: boolean) => {
     setChecking(true);
-    try { setInfos(await window.api.agents(again)); } finally { setChecking(false); }
+    setAgain(force);
+    try { setInfos(await (force ? visibly(window.api.agents(true)) : window.api.agents(false))); } finally { setChecking(false); setAgain(false); }
   }, []);
   useEffect(() => { void load(false); }, [load]);
-  return { infos, checking, refresh: useCallback(() => load(true), [load]), reload: useCallback(() => load(false), [load]) };
+  return { infos, checking, again, refresh: useCallback(() => load(true), [load]), reload: useCallback(() => load(false), [load]) };
 }
 
 /** 모델을 바꾼 설정. 새 모델에 없는 추론 강도는 버린다 */
@@ -35,7 +38,7 @@ function ModelInput({ models, value, onPick }: { models: string[]; value: string
 export const EFFORT: Record<string, string> = { low: '낮음', medium: '보통', high: '높음', xhigh: '매우 높음', max: '최대', ultra: '울트라', persistent: '지속' };
 const EMPTY = { name: '', target: '', port: '22', keyPath: '' };
 
-export function Settings({ state, infos, updates, checking, refresh, reload, onClose }: { state: AppState; infos: AgentInfo[]; updates: AgentUpdate[]; checking: boolean; refresh: () => Promise<void>; reload: () => Promise<void>; onClose: () => void }) {
+export function Settings({ state, infos, updates, checking, again, refresh, reload, onClose }: { state: AppState; infos: AgentInfo[]; updates: AgentUpdate[]; checking: boolean; again: boolean; refresh: () => Promise<void>; reload: () => Promise<void>; onClose: () => void }) {
   const [error, setError] = useState('');
   const [server, setServer] = useState(EMPTY);
   const [testing, setTesting] = useState(false);
@@ -59,8 +62,8 @@ export function Settings({ state, infos, updates, checking, refresh, reload, onC
       <header>{photo('user')}<span className="grow" /><Btn icon={Sparkles} aria-pressed={state.suggest} label={`다음 말 추천 ${state.suggest ? '켜짐' : '꺼짐'}`} hint="답이 끝나면 가벼운 모델을 한 번 더 불러서 한도를 조금 더 써요" onClick={() => attempt(() => window.api.setPrefs({ suggest: !state.suggest }))} /><Btn icon={RefreshCw} label={checking ? '연결 확인 중' : '연결 다시 확인'} className={checking ? 'spin' : ''} disabled={checking} onClick={() => attempt(refresh)} /><Btn icon={X} label="닫기" onClick={() => box.current?.close()} /></header>
       {error && <p className="bad" role="alert">{error}</p>}
 
-      {!infos.length && checking && <SettingsRows count={AGENTS.length} />}
-      {infos.filter((i) => state.agents[i.agent]).map((i) => {
+      {(again && !updating ? true : !infos.length && checking) && <SettingsRows count={infos.length || AGENTS.length} />}
+      {(!again || updating) && infos.filter((i) => state.agents[i.agent]).map((i) => {
         const own = !BUILTIN.includes(i.agent);
         const up = updates.find((u) => u.agent === i.agent);
         const s = state.agents[i.agent];

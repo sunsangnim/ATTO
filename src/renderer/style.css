@@ -113,3 +113,4 @@ nav header .badge, .crumb .badge { display:grid; place-items:center; flex:none; 
 /* 제목줄. 오른쪽 끝은 윈도우 창 버튼 자리로 비운다 */
 .titlebar { display:flex; align-items:center; gap:8px; height:var(--bar); padding:0 calc(100vw - env(titlebar-area-width,calc(100vw - 138px)) + 6px) 0 12px; background:var(--panel); border-bottom:1px solid var(--line); font-size:12.5px; -webkit-app-region:drag; user-select:none; }
 .titlebar img { width:18px; height:18px; } .titlebar .ib { height:28px; min-width:32px; -webkit-app-region:no-drag; }
+.meter .sk { flex:1; } .limit.wait .avatar { animation:wait .9s ease-in-out infinite alternate; } @keyframes wait { to { opacity:.35; } } @media (prefers-reduced-motion:reduce) { .limit.wait .avatar { animation:none; opacity:.5; } }

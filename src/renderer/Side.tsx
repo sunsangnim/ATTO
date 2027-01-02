@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AGENT_NAME, type AgentId, type AppState, type GitStatus, type Project, type Room, type Task, type TaskStatus } from '../core/types';
 import { Avatar } from './Avatar';
 import { Btn, Mark } from './Btn';
-import { GitRows } from './Skeleton';
+import { GitRows, visibly } from './Skeleton';
 
 type Attempt = (fn: () => Promise<unknown>) => Promise<boolean>;
 interface Props { room: Room; project?: Project; agents: AgentId[]; avatars: AppState['avatars']; attempt: Attempt }
@@ -132,7 +132,10 @@ function Git({ project, attempt }: { project: Project; attempt: Attempt }) {
   const first = useCallback(async () => { setFailed(false); setFailed(!(await attempt(load))); }, [load, attempt]);
   useEffect(() => { void first(); }, [first]);
   const act = async (fn: () => Promise<unknown>) => { setBusy(true); const ok = await attempt(fn); await attempt2(load); setBusy(false); return ok; };
+  const [again, setAgain] = useState(false);
+  const reload = async () => { setAgain(true); await attempt(() => visibly(load())); setAgain(false); };
   const attempt2 = (fn: () => Promise<unknown>) => fn().catch(() => {});
+  if (again) return <GitRows />;
   if (!s) return failed ? <Btn icon={RefreshCw} label="다시 불러오기" onClick={first} /> : <GitRows />;
   if (!s.repo) return <div className="blank"><Btn icon={GitBranch} size={30} className="primary" label="git 시작하기" hint="변경 기록을 남기고 AI의 작업을 합칠 수 있어요" disabled={busy} onClick={() => act(() => git.init(project.id))} /></div>;
   const risky = s.files.filter((f) => f.risky && picked.has(f.path));
@@ -140,7 +143,7 @@ function Git({ project, attempt }: { project: Project; attempt: Attempt }) {
     <div className="git">
       <div className="row"><GitBranch size={16} aria-hidden /><strong className="grow">{s.branch}</strong>
         {s.remote && <><Btn icon={ArrowDownToLine} size={16} count={s.behind} label="받기(pull)" disabled={busy || !s.upstream} onClick={() => act(() => git.pull(project.id))} /><Btn icon={ArrowUpFromLine} size={16} count={s.ahead} label="올리기(push)" disabled={busy || !s.hasCommit} onClick={() => act(() => git.push(project.id))} /></>}
-        <Btn icon={RefreshCw} size={16} label="새로고침" disabled={busy} onClick={() => act(async () => {})} /></div>
+        <Btn icon={RefreshCw} size={16} label="새로고침" disabled={busy} onClick={reload} /></div>
       {s.remote ? <small>{s.remote}</small> : (
         <section>
           <div className="row"><input className="grow" aria-label="저장소 주소" placeholder="https://github.com/…" value={url} onChange={(e) => setUrl(e.target.value)} /><Btn icon={Link} size={16} label="이 GitHub 주소에 연결" disabled={busy || !url.trim()} onClick={() => act(() => git.connect(project.id, url))} /></div>

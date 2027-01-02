@@ -14,8 +14,8 @@ export function modelOf(state: AppState, i: AgentInfo) {
 }
 
 /** 입력창에서 답할 AI와 모델, 추론 강도를 고른다. 회의에는 모두 참여하므로 모델만 바꾼다 */
-export function Picker({ state, infos, agents, checking, meeting, refresh, onSettings, attempt }: {
-  state: AppState; infos: AgentInfo[]; agents: AgentId[]; checking: boolean; meeting: boolean;
+export function Picker({ state, infos, agents, checking, again, meeting, refresh, onSettings, attempt }: {
+  state: AppState; infos: AgentInfo[]; agents: AgentId[]; checking: boolean; again: boolean; meeting: boolean;
   refresh: () => Promise<void>; onSettings: () => void; attempt: (fn: () => Promise<unknown>) => Promise<boolean>;
 }) {
   const target = chatTarget(state.chatWith, agents);
@@ -88,13 +88,13 @@ export function Picker({ state, infos, agents, checking, meeting, refresh, onSet
               {canAll && <Btn icon={Users} label="모두" hint="연결된 AI가 다 답해요" aria-pressed={!word && shown === 'all'} onClick={() => { setTab('all'); setQuery(''); }} />}
             </div>
             <div className="models">
-              {!word && shown === 'all'
+              {again ? <ModelRows /> : !word && shown === 'all'
                 ? <button type="button" aria-pressed={everyone} onClick={pickAll}><span className="grow">모두</span>{everyone && <Check size={16} aria-hidden />}</button>
                 : rows.map(({ i, m }) => {
                   const on = modelOf(state, i).found?.id === m.id && (meeting || (target.length === 1 && target[0] === i.agent));
                   return <button key={i.agent + m.id} type="button" aria-pressed={on} onClick={() => pick(i, m.id)}>{word && <Avatar who={i.agent} src={state.avatars[i.agent]} size={18} />}<span className="grow">{m.name}</span>{on && <Check size={16} aria-hidden />}</button>;
                 })}
-              {(word || shown !== 'all') && !rows.length && (checking ? <ModelRows /> : <small>모델이 없어요</small>)}
+              {!again && (word || shown !== 'all') && !rows.length && (checking ? <ModelRows /> : <small>모델이 없어요</small>)}
             </div>
           </div>
           {!word && info && setting && stops.length > 1 && (
