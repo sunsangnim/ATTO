@@ -14,7 +14,7 @@ export interface ToolOptions {
   cwd: string;
   /** 작업 중일 때만 파일 도구와 질문 도구를 준다 */
   work: boolean;
-  /** 파일을 앱 도구로만 고치고, 고칠 때마다 묻는다 */
+  /** 파일을 앱 도구로만 고치고, 고칠 때마다 gate를 거친다 */
   askEdits?: boolean;
   servers: SshServer[];
   /** PC 명령과 SSH를 요청할 수 있는지 */

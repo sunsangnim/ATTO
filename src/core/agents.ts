@@ -4,8 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentId, AgentSetting, Attachment } from './types';
 
-export interface AskInput { prompt: string; cwd: string; attachments: Attachment[]; attachmentDir?: string; signal?: AbortSignal; setting?: AgentSetting; tools?: ToolLink; work?: boolean; /** 도구 없이 글로만 답한다 */ plain?: boolean; /** 대화에서 프로젝트 파일을 고친다. ask면 고칠 때마다 묻는다 */ edit?: Edit }
-export type Edit = 'ask' | 'free';
+export interface AskInput { prompt: string; cwd: string; attachments: Attachment[]; attachmentDir?: string; signal?: AbortSignal; setting?: AgentSetting; tools?: ToolLink; work?: boolean; /** 도구 없이 글로만 답한다 */ plain?: boolean; /** 대화에서 앱 도구로 프로젝트 파일을 고칠 수 있는지 */ edit?: boolean }
 /** 앱이 여는 도구 서버(MCP)에 붙는 방법. host는 안티그래비티 전용 설정 폴더 */
 export interface ToolLink { command: string; args: string[]; env: Record<string, string>; host: string }
 export type Ask = (agent: AgentId, input: AskInput) => Promise<string>;

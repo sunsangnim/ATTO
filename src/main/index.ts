@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, Notification, protocol, safeStorage, screen, session, shell } from 'electron';
-import { ask, type Edit } from '../core/agents';
+import { ask } from '../core/agents';
 import { askApi, cleanUrl, listModels, type Api } from '../core/api';
 import { readLimit } from '../core/limits';
 import * as git from '../core/git';
@@ -89,25 +89,34 @@ function record(r: Omit<Request, 'id'>, a: Answer, by = '') {
   update(room);
 }
 const keyOf = (r: Omit<Request, 'id'>) => JSON.stringify([r.roomId, r.agent, r.kind, r.where, r.text]);
-/** 승인 모드에 따라 묻지 않고 허용하거나 사용자에게 묻는다 */
-const gate: Gate = async (r, signal) => {
+/** 이번 차례에 사용자가 보지 않은 파일 수정이 있었던 방 */
+const touched = new Set<string>();
+/** 승인 모드에 따라 묻지 않고 허용하거나 사용자에게 묻는다. work는 AI가 파일을 마음대로 고치는 작업이다 */
+const gate = async (r: Omit<Request, 'id'>, signal?: AbortSignal, work = false): Promise<Answer> => {
   if (r.kind !== 'question' && always.has(keyOf(r))) return { allow: true };
-  const how = decide(store.approval, r.kind);
+  const now = () => decide(store.approval, r, work || touched.has(r.roomId));
+  const how = now();
   // 살펴보는 사이에 모드를 바꿨으면 바꾼 모드를 따른다
-  const ok = how === 'allow' || (how === 'judge' && (await judge(r, signal)) && decide(store.approval, r.kind) !== 'user');
+  const ok = how === 'allow' || (how === 'judge' && (await judge(r, signal)) && now() !== 'user');
   if (!ok || signal?.aborted) return askUser(r, signal);
+  if (r.kind === 'edit') touched.add(r.roomId);
   record(r, { allow: true }, how === 'judge' ? '대신 승인' : '자동 허용');
   return { allow: true };
 };
-/** 요청한 AI를 도구 없이 새로 불러 안전한지 묻는다. 실패하면 사용자에게 묻는다 */
+/** 안전한지 다른 AI에게 도구 없이 묻는다. 다른 기본 AI가 없으면 같은 기본 AI를 새로 부른다. 추가한 AI는 믿을 수 있는지 몰라서 맡기지 않는다 */
 async function judge(r: Omit<Request, 'id'>, signal?: AbortSignal): Promise<boolean> {
   const room = store.room(r.roomId);
   const prompt = judgePrompt(r, room.messages);
   if (!prompt) return false;
+  const trusted = active().filter((a) => BUILTIN.includes(a));
   const limit = AbortSignal.timeout(60_000);
-  try {
-    return isAllowed(await askAgent(r.agent, { room, prompt, cwd: join(store.root, 'empty'), attachments: [], signal: signal ? AbortSignal.any([signal, limit]) : limit, tools: false, chrome: false, work: false, plain: true }));
-  } catch { return false; }
+  const both = signal ? AbortSignal.any([signal, limit]) : limit;
+  for (const by of [...trusted.filter((a) => a !== r.agent), ...trusted.filter((a) => a === r.agent)]) {
+    try {
+      return isAllowed(await askAgent(by, { room, prompt, cwd: join(store.root, 'empty'), attachments: [], signal: both, tools: false, chrome: false, work: false, plain: true }));
+    } catch { if (both.aborted) return false; /* 로그인이나 한도 문제로 답하지 못하면 다음 AI에게 묻는다 */ }
+  }
+  return false;
 }
 const askUser: Gate = (r, signal) => new Promise((resolve) => {
   const key = keyOf(r);
@@ -128,10 +137,9 @@ const askUser: Gate = (r, signal) => new Promise((resolve) => {
   notify(r.kind === 'question' ? '질문이 있어요' : '승인이 필요해요', r.text.slice(0, 120));
 });
 
-async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: string; attachments: Attachment[]; signal: AbortSignal; tools: boolean; work: boolean; chrome?: boolean; setting?: AgentSetting; plain?: boolean; edit?: Edit }) {
+async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: string; attachments: Attachment[]; signal: AbortSignal; tools: boolean; work: boolean; chrome?: boolean; setting?: AgentSetting; plain?: boolean; edit?: boolean }) {
   const api = apiOf(agent);
-  const free = o.work || o.edit === 'free';
-  const common = { prompt: o.prompt, cwd: o.cwd, attachments: o.attachments, attachmentDir: o.room.messages.some((m) => m.attachments?.length) ? store.attachmentDir(o.room.id) : undefined, signal: o.signal, setting: o.setting ?? store.agents[agent], work: api ? o.work : free, plain: o.plain };
+  const common = { prompt: o.prompt, cwd: o.cwd, attachments: o.attachments, attachmentDir: o.room.messages.some((m) => m.attachments?.length) ? store.attachmentDir(o.room.id) : undefined, signal: o.signal, setting: o.setting ?? store.agents[agent], work: o.work, plain: o.plain };
   const call = (tools?: ToolOptions) => (api ? askApi(api, common, tools) : ask(agent, common));
   const { room } = o;
   // 검토처럼 도구 없이 부르는 호출에는 크롬도 주지 않는다
@@ -146,7 +154,7 @@ async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: st
   };
   const options: ToolOptions = {
     commands: o.tools, browser: session, share,
-    roomId: o.room.id, agent, cwd: o.cwd, work: free, askEdits: o.edit === 'ask', servers: store.servers, gate, signal: o.signal,
+    roomId: o.room.id, agent, cwd: o.cwd, work: o.work, askEdits: o.edit, servers: store.servers, gate: (r, signal) => gate(r, signal, o.work), signal: o.signal,
     dir: join(store.root, 'tools'), runtime: { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } },
   };
   try {
@@ -206,6 +214,7 @@ function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' |
 
   const state: Running = { abort: new AbortController(), typing: [], phase: null };
   running.set(roomId, state);
+  touched.delete(roomId);
   const project = store.project(room.projectId);
   const busy = (typing: AgentId[], phase: Phase) => {
     Object.assign(state, { typing, phase });
@@ -219,9 +228,9 @@ function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' |
       if (!agents.length) throw new Error('연결된 AI가 없어요. 설정에서 AI를 연결해 주세요');
       const ctx = {
         room, changed, busy, agents, to: chatTarget(store.chatWith, agents), tools: true, chrome: !!room.chrome, signal: state.abort.signal, hasProject: !!project,
-        edit: project && mode === 'chat' ? (store.approval === 'ask' ? 'ask' as const : 'free' as const) : undefined,
-        ask: (agent: AgentId, i: { prompt: string; cwd: string; attachments: Attachment[]; plain?: boolean; edit?: Edit }) =>
-          askAgent(agent, { room, prompt: i.prompt, cwd: i.cwd, attachments: i.attachments, signal: state.abort.signal, tools: !i.plain, chrome: !i.plain, work: false, plain: i.plain, edit: i.plain ? undefined : i.edit }),
+        edit: !!project && mode === 'chat',
+        ask: (agent: AgentId, i: { prompt: string; cwd: string; attachments: Attachment[]; plain?: boolean; edit?: boolean }) =>
+          askAgent(agent, { room, prompt: i.prompt, cwd: i.cwd, attachments: i.attachments, signal: state.abort.signal, tools: !i.plain, chrome: !i.plain, work: false, plain: i.plain, edit: !i.plain && i.edit }),
         cwd: project?.path ?? join(store.root, 'empty'),
       };
       await (mode === 'meeting' ? meeting(ctx) : chat(ctx));

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Ask, Edit } from './agents';
+import type { Ask } from './agents';
 import { filesFrom, line, toSummarize, transcript, turnStart } from './context';
 import { AGENTS, AGENT_NAME, writesByApp, type AgentId, type Message, type Phase, type Room, type Task } from './types';
 
@@ -14,7 +14,7 @@ export interface MeetingContext {
   tools?: boolean;
   chrome?: boolean;
   /** 프로젝트 파일을 고칠 수 있는지. 대화에서 혼자 답할 때만 쓴다 */
-  edit?: Edit;
+  edit?: boolean;
   /** 이번 차례가 시작된 메시지의 자리. 그 뒤의 첨부만 붙인다 */
   from?: number;
   signal: AbortSignal;
@@ -62,7 +62,7 @@ export function parseTasks(text: string): { text: string; tasks: Task[] } {
   return { text: text.replace(/```(?:json)?\s*\n[\s\S]*?```\s*$/, '').trim(), tasks };
 }
 
-export function base(o: { agent: AgentId; role?: string; hasProject: boolean; agents?: AgentId[]; work?: boolean; tools?: boolean; chrome?: boolean; edit?: Edit }): string {
+export function base(o: { agent: AgentId; role?: string; hasProject: boolean; agents?: AgentId[]; work?: boolean; tools?: boolean; chrome?: boolean; edit?: boolean }): string {
   const people = o.agents ? ` 참가자는 ${['사용자', ...o.agents.map((x) => AGENT_NAME[x])].join(', ')}야.` : '';
   const place = o.work ? '작업 폴더는 원본과 분리된 복사본이야. 이 폴더 안의 파일만 고쳐.'
     : o.edit ? '현재 폴더가 대상 프로젝트야. 코드를 근거로 들 때는 파일 이름을 적어. 사용자가 고치거나 만들어 달라고 한 파일만 이 폴더 안에서 고치고, 부탁하지 않았으면 고치지 마.'
@@ -73,7 +73,7 @@ export function base(o: { agent: AgentId; role?: string; hasProject: boolean; ag
     o.work ? '명령은 꼭 필요할 때만 써.' : '사용자가 명령 실행이나 서버 접속을 부탁했을 때만 써. 부탁하지 않았으면 먼저 쓰지 마. ssh 도구가 없으면 등록된 서버가 없는 거니, 설정에서 서버를 추가하라고 알려.',
     '파일을 읽고 찾는 데는 run_command를 쓰지 말고 네 기본 도구를 써.',
     o.work && '사용자의 결정이 필요하면 ask_user로 물어.',
-    (o.edit === 'ask' || ((o.work || o.edit) && writesByApp(o.agent))) && '파일은 room의 write_file, edit_file, delete_file로만 고쳐.',
+    (o.edit || (o.work && writesByApp(o.agent))) && '파일은 room의 write_file, edit_file, delete_file로만 고쳐.',
   ].filter(Boolean).join(' ');
   return [
     `너는 단톡방에 참여한 "${AGENT_NAME[o.agent]}"야.${people}`,
@@ -162,7 +162,7 @@ export async function chat(ctx: MeetingContext): Promise<void> {
   const called = mentions(last?.text ?? '').filter((a) => ctx.agents.includes(a));
   const to = called.length ? called : ctx.to ?? ctx.agents;
   // 여럿이 같은 파일을 동시에 고치지 않게, 혼자 답할 때만 고친다
-  ctx = { ...ctx, from: turnStart(ctx.room.messages), edit: to.length === 1 ? ctx.edit : undefined };
+  ctx = { ...ctx, from: turnStart(ctx.room.messages), edit: to.length === 1 && ctx.edit };
   await compact(ctx, to);
   await round(ctx, to, 'chat', (a) =>
     withTalk(ctx, intro(ctx, a), '사용자의 마지막 메시지에 답해.'));
