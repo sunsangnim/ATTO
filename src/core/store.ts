@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
-import { AGENTS, AGENT_NAME, BUILTIN, registerAgents, type AgentId, type AgentSetting, type AppState, type Attachment, type CustomAgent, type Group, type Project, type Room, type SshServer, type Upload } from './types';
+import { APPROVALS, AGENTS, AGENT_NAME, BUILTIN, registerAgents, type AgentId, type AgentSetting, type AppState, type Attachment, type CustomAgent, type Group, type Project, type Room, type SshServer, type Upload } from './types';
 
 const IMAGE = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
 const MAX_FILE = 25 * 1024 * 1024;
@@ -29,6 +29,7 @@ export class Store {
   custom: SavedAgent[];
   servers: SshServer[];
   chatWith: AppState['chatWith'];
+  approval: AppState['approval'];
   theme: AppState['theme'];
   suggest: boolean;
   private rooms = new Map<string, Room>();
@@ -45,6 +46,7 @@ export class Store {
     this.avatars = settings?.avatars ?? {};
     this.servers = settings?.servers ?? [];
     this.chatWith = settings?.chatWith ?? 'claude';
+    this.approval = APPROVALS.includes(settings?.approval) ? settings.approval : 'ask';
     this.theme = settings?.theme ?? 'system';
     this.suggest = settings?.suggest ?? true;
     this.custom = settings?.custom ?? [];
@@ -80,13 +82,13 @@ export class Store {
 
   saveSettings() {
     this.sortTop();
-    this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, top: this.top, panel: this.panel, nav: this.nav, avatars: this.avatars, agents: this.agents, custom: this.custom, servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest });
+    this.write(join(this.root, 'settings.json'), { projects: this.projects, groups: this.groups, top: this.top, panel: this.panel, nav: this.nav, avatars: this.avatars, agents: this.agents, custom: this.custom, servers: this.servers, chatWith: this.chatWith, approval: this.approval, theme: this.theme, suggest: this.suggest });
   }
 
   state(): AppState {
     const projects = this.projects.filter((p) => !p.hidden);
     const rooms = [...this.rooms.values()].filter((r) => !this.project(r.projectId)?.hidden).map(({ messages: _m, tasks: _t, chrome: _c, summary: _s, ...r }) => r).sort((a, b) => b.updatedAt - a.updatedAt);
-    return { projects, groups: this.groups, top: this.top.filter((id) => !this.project(id)?.hidden), panel: this.panel, nav: this.nav, rooms, avatars: this.avatars, agents: this.agents, custom: this.custom.map(({ key: _k, ...c }) => c), servers: this.servers, chatWith: this.chatWith, theme: this.theme, suggest: this.suggest };
+    return { projects, groups: this.groups, top: this.top.filter((id) => !this.project(id)?.hidden), panel: this.panel, nav: this.nav, rooms, avatars: this.avatars, agents: this.agents, custom: this.custom.map(({ key: _k, ...c }) => c), servers: this.servers, chatWith: this.chatWith, approval: this.approval, theme: this.theme, suggest: this.suggest };
   }
 
   /** 뺐던 이름을 다시 추가하면 지난 대화와 이어진다 */

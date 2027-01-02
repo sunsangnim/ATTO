@@ -1,10 +1,17 @@
-import { Brain, Check, ChevronDown, RefreshCw, Search, UserCog, Users } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { AGENT_NAME, chatTarget, type AgentId, type AgentInfo, type AppState } from '../core/types';
+import { Brain, Check, ChevronDown, FilePenLine, Hand, RefreshCw, Search, ShieldAlert, ShieldCheck, UserCog, Users, type LucideIcon } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AGENT_NAME, APPROVALS, chatTarget, type AgentId, type AgentInfo, type Approval, type AppState } from '../core/types';
 import { Avatar } from './Avatar';
 import { Btn } from './Btn';
 import { ModelRows, PickSkeleton } from './Skeleton';
 import { EFFORT, withModel } from './Settings';
+
+const APPROVAL: Record<Approval, { icon: LucideIcon; name: string; hint: string }> = {
+  ask: { icon: Hand, name: '승인 요청', hint: '파일 수정과 명령을 매번 물어봐요' },
+  edit: { icon: FilePenLine, name: '편집 허용', hint: '프로젝트 파일은 바로 고치고, 명령은 물어봐요' },
+  auto: { icon: ShieldCheck, name: '대신 승인', hint: '안전한 명령은 AI가 대신 허용하고, 애매하면 물어봐요' },
+  full: { icon: ShieldAlert, name: '전체 액세스', hint: '파일 수정, 명령, SSH, 사이트를 묻지 않고 허용해요' },
+};
 
 /** 지금 쓰는 모델. 고르지 않았으면 CLI의 기본 모델이다 */
 export function modelOf(state: AppState, i: AgentInfo) {
@@ -24,6 +31,17 @@ export function Picker({ state, infos, agents, checking, again, meeting, refresh
   const [query, setQuery] = useState('');
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  // 위쪽 자리가 모자라면 제목줄에 가리지 않을 만큼 내린다
+  const fit = () => {
+    const p = pop.current;
+    if (!p) return;
+    p.style.marginBottom = '';
+    const over = 44 - p.getBoundingClientRect().top;
+    if (over > 0) p.style.marginBottom = `${-over}px`;
+  };
+  useLayoutEffect(fit);
+  useEffect(() => { window.addEventListener('resize', fit); return () => window.removeEventListener('resize', fit); }, []);
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
@@ -72,10 +90,11 @@ export function Picker({ state, infos, agents, checking, again, meeting, refresh
         onClick={() => { setTab(everyone ? (canAll ? 'all' : agents[0]) : target[0]); setQuery(''); setOpen(!open); }}>
         <span className="stack">{(everyone ? agents : target).map((a) => <Avatar key={a} who={a} src={state.avatars[a]} size={22} />)}</span>
         {!everyone && <span className="name">{nameOf(target[0])}</span>}
+        {state.approval === 'full' && <ShieldAlert className="risky" size={15} role="img" aria-label="전체 액세스 켜짐" />}
         <ChevronDown size={14} aria-hidden />
       </button>
       {open && (
-        <div className="pop" role="dialog" aria-label="AI와 모델 고르기">
+        <div className="pop" ref={pop} role="dialog" aria-label="AI와 모델 고르기">
           <header>
             <Search size={15} aria-hidden />
             <input autoFocus aria-label="모델 검색" placeholder="모델 검색" value={query} onChange={(e) => setQuery(e.target.value)}
@@ -104,6 +123,12 @@ export function Picker({ state, infos, agents, checking, again, meeting, refresh
                 onChange={(e) => attempt(() => window.api.setAgent(info.agent, { ...setting, effort: stops[Number(e.target.value)] }))} />
             </footer>
           )}
+          <div className="approval" role="group" aria-label="승인 모드">
+            {APPROVALS.map((m) => {
+              const { icon: Icon, name, hint } = APPROVAL[m];
+              return <button key={m} type="button" className={m === 'full' ? 'risky' : ''} aria-pressed={state.approval === m} title={`${name} · ${hint}`} onClick={() => attempt(() => window.api.setPrefs({ approval: m }))}><Icon size={16} aria-hidden /><span>{name}</span></button>;
+            })}
+          </div>
         </div>
       )}
     </div>

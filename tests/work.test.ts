@@ -166,6 +166,19 @@ describe('앱 도구', () => {
     expect(no.asked).toEqual(['echo x > made.txt']);
     expect(await callTool(options({ allow: true }), 'run_command', { command: 'echo 안녕 && pwd' })).toMatch(/exit 0\n안녕/);
   });
+  it('승인 요청 모드에서는 파일을 고칠 때마다 묻는다', async () => {
+    const no = { ...options({ allow: false }, 'claude', false), askEdits: true };
+    await expect(callTool(no, 'write_file', { path: 'n.txt', content: '새 글' })).rejects.toThrow('거부');
+    await expect(callTool(no, 'edit_file', { path: 'a.txt', old_text: '1', new_text: '2' })).rejects.toThrow('거부');
+    await expect(callTool(no, 'delete_file', { path: 'a.txt' })).rejects.toThrow('거부');
+    expect(no.asked).toHaveLength(3);
+    expect(existsSync(join(repo, 'n.txt'))).toBe(false);
+    expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('1\n');
+    await expect(callTool(no, 'write_file', { path: '../x.txt', content: '' })).rejects.toThrow('밖');
+    expect(no.asked).toHaveLength(3);
+    await callTool({ ...no, gate: async () => ({ allow: true }) }, 'write_file', { path: 'n.txt', content: '새 글' });
+    expect(readFileSync(join(repo, 'n.txt'), 'utf8')).toBe('새 글');
+  });
   it('회의 중에는 파일 도구가 없다', async () => {
     await expect(callTool(options({ allow: true }, 'gemini', false), 'write_file', { path: 'x', content: '' })).rejects.toThrow('없는 도구');
   });

@@ -14,6 +14,8 @@ export interface ToolOptions {
   cwd: string;
   /** 작업 중일 때만 파일 도구와 질문 도구를 준다 */
   work: boolean;
+  /** 파일을 앱 도구로만 고치고, 고칠 때마다 묻는다 */
+  askEdits?: boolean;
   servers: SshServer[];
   /** PC 명령과 SSH를 요청할 수 있는지 */
   commands: boolean;
@@ -96,7 +98,7 @@ export function definitions(o: ToolOptions) {
     ...(o.commands ? [{ name: 'run_command', description: 'PC의 Git Bash에서 명령을 실행한다. 사용자가 단톡방에서 승인해야 실행된다. 꼭 필요한 명령만 요청하고, 거부되면 같은 일을 다른 명령으로 다시 시도하지 않는다.', inputSchema: schema({ command: str('실행할 bash 명령') }) }] : []),
     ...(o.commands && o.servers.length ? [{ name: 'ssh', description: `등록된 서버에서 명령을 실행한다. 사용자 승인이 필요하다. 서버: ${o.servers.map((s) => s.name).join(', ')}`, inputSchema: schema({ server: { type: 'string', enum: o.servers.map((s) => s.name) }, command: str('서버에서 실행할 명령') }) }] : []),
     ...(o.work ? [{ name: 'ask_user', description: '사용자의 결정이 있어야 진행할 수 있을 때 단톡방에 묻고 답을 기다린다.', inputSchema: schema({ question: str('질문') }) }] : []),
-    ...(o.work && writesByApp(o.agent) ? [
+    ...(o.askEdits || (o.work && writesByApp(o.agent)) ? [
       { name: 'write_file', description: '작업 폴더 안에 파일을 만들거나 전체 내용을 바꾼다.', inputSchema: schema({ path: str('작업 폴더 기준 상대 경로'), content: str('파일 전체 내용') }) },
       { name: 'edit_file', description: '작업 폴더 안 파일의 일부를 바꾼다. old_text는 파일에 정확히 한 번 나와야 한다.', inputSchema: schema({ path: str('작업 폴더 기준 상대 경로'), old_text: str('바꿀 원문'), new_text: str('새 내용') }) },
       { name: 'delete_file', description: '작업 폴더 안의 파일 하나를 지운다.', inputSchema: schema({ path: str('작업 폴더 기준 상대 경로') }) },
@@ -118,6 +120,7 @@ export async function callTool(o: ToolOptions, name: string, a: Record<string, a
     if (!answer.allow) throw new Error(`사용자가 거부했어요.${answer.text ? ` 이유: ${answer.text}` : ''} 우회하지 말고 다른 일을 하거나 마무리해.`);
     return answer.text ?? '';
   };
+  const edits = async (text: string) => { if (o.askEdits) await ask('edit', text, String(a.path)); };
   const command = String(a.command ?? '');
   switch (name) {
     case 'run_command': {
@@ -146,12 +149,14 @@ export async function callTool(o: ToolOptions, name: string, a: Record<string, a
     case 'ask_user': return ask('question', String(a.question ?? ''), '');
     case 'write_file': {
       const path = inside(o.cwd, String(a.path));
+      await edits(`${existsSync(path) ? '파일 전체 바꾸기' : '새 파일'}\n${String(a.content ?? '')}`);
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, String(a.content ?? ''));
       return '저장했어요';
     }
     case 'edit_file': {
       const path = inside(o.cwd, String(a.path));
+      await edits(`[지울 내용]\n${String(a.old_text ?? '')}\n\n[넣을 내용]\n${String(a.new_text ?? '')}`);
       const raw = readFileSync(path, 'utf8');
       const crlf = raw.includes('\r\n');
       const body = raw.replaceAll('\r\n', '\n');
@@ -163,7 +168,9 @@ export async function callTool(o: ToolOptions, name: string, a: Record<string, a
       return '고쳤어요';
     }
     default: {
-      rmSync(inside(o.cwd, String(a.path)));
+      const path = inside(o.cwd, String(a.path));
+      await edits('파일 삭제');
+      rmSync(path);
       return '지웠어요';
     }
   }

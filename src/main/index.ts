@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, Notification, protocol, safeStorage, screen, session, shell } from 'electron';
-import { ask } from '../core/agents';
+import { ask, type Edit } from '../core/agents';
 import { askApi, cleanUrl, listModels, type Api } from '../core/api';
 import { readLimit } from '../core/limits';
 import * as git from '../core/git';
@@ -11,10 +11,11 @@ import { agentInfo, openLogin } from '../core/info';
 import { filesFrom, meetingStart } from '../core/context';
 import { chat, meeting } from '../core/meeting';
 import { Browser } from '../core/browser';
+import { decide, isAllowed, judgePrompt } from '../core/approve';
 import { cleanSuggestion, lightSetting, suggestPrompt } from '../core/suggest';
 import { Store } from '../core/store';
 import { openTools, sshArgs, sshRun, type Gate, type ToolOptions } from '../core/tools';
-import { AGENTS, AGENT_NAME, BUILTIN, chatTarget, type AgentId, type AgentInfo, type AgentSetting, type Answer, type AppEvent, type AppState, type Attachment, type Phase, type Request, type Room, type SshServer, type Task, type Upload } from '../core/types';
+import { APPROVALS, AGENTS, AGENT_NAME, BUILTIN, chatTarget, type AgentId, type AgentInfo, type AgentSetting, type Answer, type AppEvent, type AppState, type Attachment, type Phase, type Request, type Room, type SshServer, type Task, type Upload } from '../core/types';
 import { checkUpdate, runUpdate } from '../core/update';
 import { tree, Worker } from '../core/work';
 import { Terminals } from './terminals';
@@ -80,16 +81,36 @@ const requests = new Map<string, { request: Request; done: (a: Answer) => void }
 const always = new Set<string>();
 const emitRequests = () => emit({ type: 'requests', requests: [...requests.values()].map((r) => r.request) });
 /** 질문과 답, 승인한 명령을 대화에 남긴다 */
-function record(r: Omit<Request, 'id'>, a: Answer) {
+function record(r: Omit<Request, 'id'>, a: Answer, by = '') {
   const room = store.room(r.roomId);
   const add = (from: AgentId | 'user' | 'system', text: string) => room.messages.push({ id: randomUUID(), from, text, at: Date.now() });
   if (r.kind === 'question') { add(r.agent, r.text); if (a.allow) add('user', a.text ?? ''); }
-  else add('system', `${a.allow ? '허용' : '거부'} · ${AGENT_NAME[r.agent]} · ${r.kind === 'ssh' ? r.where : r.kind === 'site' ? '크롬' : 'PC'}: ${r.text}`);
+  else add('system', `${by || (a.allow ? '허용' : '거부')} · ${AGENT_NAME[r.agent]} · ${r.kind === 'edit' ? `파일 수정: ${r.where}` : `${r.kind === 'ssh' ? r.where : r.kind === 'site' ? '크롬' : 'PC'}: ${r.text}`}`);
   update(room);
 }
-const gate: Gate = (r, signal) => new Promise((resolve) => {
-  const key = JSON.stringify([r.roomId, r.agent, r.kind, r.where, r.text]);
-  if (r.kind !== 'question' && always.has(key)) return resolve({ allow: true });
+const keyOf = (r: Omit<Request, 'id'>) => JSON.stringify([r.roomId, r.agent, r.kind, r.where, r.text]);
+/** 승인 모드에 따라 묻지 않고 허용하거나 사용자에게 묻는다 */
+const gate: Gate = async (r, signal) => {
+  if (r.kind !== 'question' && always.has(keyOf(r))) return { allow: true };
+  const how = decide(store.approval, r.kind);
+  // 살펴보는 사이에 모드를 바꿨으면 바꾼 모드를 따른다
+  const ok = how === 'allow' || (how === 'judge' && (await judge(r, signal)) && decide(store.approval, r.kind) !== 'user');
+  if (!ok || signal?.aborted) return askUser(r, signal);
+  record(r, { allow: true }, how === 'judge' ? '대신 승인' : '자동 허용');
+  return { allow: true };
+};
+/** 요청한 AI를 도구 없이 새로 불러 안전한지 묻는다. 실패하면 사용자에게 묻는다 */
+async function judge(r: Omit<Request, 'id'>, signal?: AbortSignal): Promise<boolean> {
+  const room = store.room(r.roomId);
+  const prompt = judgePrompt(r, room.messages);
+  if (!prompt) return false;
+  const limit = AbortSignal.timeout(60_000);
+  try {
+    return isAllowed(await askAgent(r.agent, { room, prompt, cwd: join(store.root, 'empty'), attachments: [], signal: signal ? AbortSignal.any([signal, limit]) : limit, tools: false, chrome: false, work: false, plain: true }));
+  } catch { return false; }
+}
+const askUser: Gate = (r, signal) => new Promise((resolve) => {
+  const key = keyOf(r);
   if (signal?.aborted) return resolve({ allow: false, text: '중단했어요' });
   const id = randomUUID();
   const abort = () => done({ allow: false, text: '중단했어요' });
@@ -107,9 +128,10 @@ const gate: Gate = (r, signal) => new Promise((resolve) => {
   notify(r.kind === 'question' ? '질문이 있어요' : '승인이 필요해요', r.text.slice(0, 120));
 });
 
-async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: string; attachments: Attachment[]; signal: AbortSignal; tools: boolean; work: boolean; chrome?: boolean; setting?: AgentSetting; plain?: boolean }) {
-  const common = { prompt: o.prompt, cwd: o.cwd, attachments: o.attachments, attachmentDir: o.room.messages.some((m) => m.attachments?.length) ? store.attachmentDir(o.room.id) : undefined, signal: o.signal, setting: o.setting ?? store.agents[agent], work: o.work, plain: o.plain };
+async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: string; attachments: Attachment[]; signal: AbortSignal; tools: boolean; work: boolean; chrome?: boolean; setting?: AgentSetting; plain?: boolean; edit?: Edit }) {
   const api = apiOf(agent);
+  const free = o.work || o.edit === 'free';
+  const common = { prompt: o.prompt, cwd: o.cwd, attachments: o.attachments, attachmentDir: o.room.messages.some((m) => m.attachments?.length) ? store.attachmentDir(o.room.id) : undefined, signal: o.signal, setting: o.setting ?? store.agents[agent], work: api ? o.work : free, plain: o.plain };
   const call = (tools?: ToolOptions) => (api ? askApi(api, common, tools) : ask(agent, common));
   const { room } = o;
   // 검토처럼 도구 없이 부르는 호출에는 크롬도 주지 않는다
@@ -124,7 +146,7 @@ async function askAgent(agent: AgentId, o: { room: Room; prompt: string; cwd: st
   };
   const options: ToolOptions = {
     commands: o.tools, browser: session, share,
-    roomId: o.room.id, agent, cwd: o.cwd, work: o.work, servers: store.servers, gate, signal: o.signal,
+    roomId: o.room.id, agent, cwd: o.cwd, work: free, askEdits: o.edit === 'ask', servers: store.servers, gate, signal: o.signal,
     dir: join(store.root, 'tools'), runtime: { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } },
   };
   try {
@@ -169,7 +191,7 @@ async function suggest(room: Room) {
   } catch { /* 추천은 없어도 된다 */ } finally { if (hints.get(room.id) === abort) hints.delete(room.id); }
 }
 
-function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' | 'chat', tools = false) {
+function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' | 'chat') {
   const room = store.room(roomId);
   if (!text.trim() && !uploads.length) return;
   if (updating) throw new Error(`${AGENT_NAME[updating]}를 업데이트하는 중이에요. 끝나면 다시 보내 주세요`);
@@ -196,9 +218,10 @@ function send(roomId: string, text: string, uploads: Upload[], mode: 'meeting' |
       const agents = active();
       if (!agents.length) throw new Error('연결된 AI가 없어요. 설정에서 AI를 연결해 주세요');
       const ctx = {
-        room, changed, busy, agents, to: chatTarget(store.chatWith, agents), tools, chrome: !!room.chrome, signal: state.abort.signal, hasProject: !!project,
-        ask: (agent: AgentId, i: { prompt: string; cwd: string; attachments: Attachment[]; plain?: boolean }) =>
-          askAgent(agent, { room, prompt: i.prompt, cwd: i.cwd, attachments: i.attachments, signal: state.abort.signal, tools: tools && !i.plain, chrome: !i.plain, work: false, plain: i.plain }),
+        room, changed, busy, agents, to: chatTarget(store.chatWith, agents), tools: true, chrome: !!room.chrome, signal: state.abort.signal, hasProject: !!project,
+        edit: project && mode === 'chat' ? (store.approval === 'ask' ? 'ask' as const : 'free' as const) : undefined,
+        ask: (agent: AgentId, i: { prompt: string; cwd: string; attachments: Attachment[]; plain?: boolean; edit?: Edit }) =>
+          askAgent(agent, { room, prompt: i.prompt, cwd: i.cwd, attachments: i.attachments, signal: state.abort.signal, tools: !i.plain, chrome: !i.plain, work: false, plain: i.plain, edit: i.plain ? undefined : i.edit }),
         cwd: project?.path ?? join(store.root, 'empty'),
       };
       await (mode === 'meeting' ? meeting(ctx) : chat(ctx));
@@ -305,11 +328,12 @@ function handlers() {
     infos = infos.then((r) => (known = r.filter((i) => i.agent !== id)));
     emitState();
   });
-  on('prefs', (p: Partial<Pick<AppState, 'chatWith' | 'theme' | 'panel' | 'nav' | 'suggest'>>) => {
+  on('prefs', (p: Partial<Pick<AppState, 'chatWith' | 'approval' | 'theme' | 'panel' | 'nav' | 'suggest'>>) => {
     if (p.suggest !== undefined) store.suggest = !!p.suggest;
     if (p.panel !== undefined) store.panel = !!p.panel;
     if (p.nav !== undefined) store.nav = !!p.nav;
     if (p.chatWith && (p.chatWith === 'all' || AGENTS.includes(p.chatWith))) store.chatWith = p.chatWith;
+    if (p.approval && APPROVALS.includes(p.approval)) store.approval = p.approval;
     if (p.theme && ['system', 'light', 'dark'].includes(p.theme)) nativeTheme.themeSource = store.theme = p.theme;
     store.saveSettings();
     emitState();

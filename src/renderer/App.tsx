@@ -1,10 +1,10 @@
-import { ArrowUp, Check, CheckCheck, CircleHelp, FileText, Folder, FolderPlus, FoldVertical, Gavel, Globe, Layers, Lightbulb, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Server, Settings as Gear, Square, SquarePen, SquareTerminal, Sun, Swords, UserCog, Users, X, type LucideIcon } from 'lucide-react';
+import { ArrowUp, Check, CheckCheck, CircleHelp, FilePenLine, FileText, Folder, FolderPlus, FoldVertical, Gavel, Globe, Layers, Lightbulb, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Server, Settings as Gear, Square, SquarePen, SquareTerminal, Sun, Swords, UserCog, Users, X, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkGfm from 'remark-gfm';
 import { SUMMARIZE_AT, talkSize } from '../core/context';
-import { AGENTS, AGENT_NAME, BUILTIN, registerAgents, type AgentId, type AgentLimit, type AgentUpdate, type AppState, type Attachment, type Message, type Phase, type Project, type Request, type Room, type Upload } from '../core/types';
+import { AGENTS, AGENT_NAME, BUILTIN, registerAgents, chatTarget, type AgentId, type AgentLimit, type AgentUpdate, type AppState, type Attachment, type Message, type Phase, type Project, type Request, type Room, type Upload } from '../core/types';
 import { Btn, Mark } from './Btn';
 import { Avatar, mediaUrl } from './Avatar';
 import { greeting } from './greeting';
@@ -46,6 +46,7 @@ export function App() {
   const [home, setHome] = useState<string | null>(null);
   const [hints, setHints] = useState<Record<string, string>>({});
   const [naming, setNaming] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>('chat');
   const current = useRef<string | null>(null);
 
   const attempt = useCallback(async (fn: () => Promise<unknown>) => {
@@ -70,23 +71,25 @@ export function App() {
     return () => window.removeEventListener('keydown', key);
   }, []);
 
-  const open = (id: string) => attempt(async () => {
+  const open = (id: string, next: Mode = 'chat') => attempt(async () => {
+    const moved = current.current !== id;
     current.current = id;
     const r = await window.api.openRoom(id);
     if (current.current !== id) return;
     setRoom(r.room);
+    if (moved) setMode(next);
     setBusy((b) => ({ ...b, [id]: r }));
   });
   /** 첫 화면으로 간다. 대화방은 첫 메시지를 보낼 때 만든다 */
-  const goHome = (projectId: string | null) => { current.current = null; setRoom(null); setHome(projectId); setError(''); setHello((last) => greeting(last)); };
-  const start = (text: string, files: Upload[], mode: Mode, tools: boolean) => attempt(async () => {
+  const goHome = (projectId: string | null) => { if (current.current) setMode('chat'); current.current = null; setRoom(null); setHome(projectId); setError(''); setHello((last) => greeting(last)); };
+  const start = (text: string, files: Upload[], mode: Mode) => attempt(async () => {
     const id = (await window.api.createRoom(home)).id;
-    await open(id);
-    await window.api.send(id, text, files, mode, tools);
+    await open(id, mode);
+    await window.api.send(id, text, files, mode);
   });
   const remove = (id: string) => attempt(async () => {
     await window.api.deleteRoom(id);
-    if (current.current === id) { current.current = null; setRoom(null); }
+    if (current.current === id) { current.current = null; setRoom(null); setMode('chat'); }
   });
 
   if (!state) return <><TitleBar /><AppSkeleton /></>;
@@ -97,6 +100,9 @@ export function App() {
   const here = room ? room.projectId : home;
   const status = (id: string) => ({ running: !!busy[id]?.running, waiting: requests.some((q) => q.roomId === id) });
   const now = (room && busy[room.id]) || IDLE;
+  /** 제목 옆에 보일 AI. 회의는 모두, 대화는 답할 AI만 */
+  const inMeeting = mode === 'meeting' || (now.running && !!now.phase && now.phase !== 'chat' && now.phase !== 'summary');
+  const faces = inMeeting ? agents : chatTarget(state.chatWith, agents);
   const openProject = (id: string | null) => { const last = state.rooms.find((r) => r.projectId === id); if (last) void open(last.id); else goHome(id); };
   const { nav, panel } = state;
   return (
@@ -130,7 +136,7 @@ export function App() {
               <p className="brand"><img src={icon} alt="" />ATTO</p>
               <h1>{hello}</h1>
             </div>
-            <Composer key="home" focusOn={home} running={false} picker={picker} onSend={start} onError={setError}
+            <Composer key="home" mode={mode} setMode={setMode} focusOn={home} running={false} picker={picker} onSend={start} onError={setError}
               project={<FolderPicker state={state} value={home} onChange={setHome} />} />
             <div className="recent">
               {state.rooms.slice(0, 4).map((r) => <button key={r.id} onClick={() => open(r.id)}>{r.projectId ? <Folder size={17} aria-hidden /> : <MessageCircle size={17} aria-hidden />}<span>{r.title}</span></button>)}
@@ -140,7 +146,7 @@ export function App() {
         ) : (
           <>
             <header className="room-head">
-              <div className="stack">{agents.map((a) => <Avatar key={a} who={a} src={state.avatars[a]} size={30} />)}</div>
+              <div className="stack">{faces.map((a) => <Avatar key={a} who={a} src={state.avatars[a]} size={30} />)}</div>
               <Crumb project={project} title={room.title} onProject={() => goHome(here)} />
               {now.running && now.phase && <Mark icon={PHASE_ICON[now.phase]} label={PHASE[now.phase]} className="phase" size={18} />}
               <Btn icon={Globe} aria-pressed={!!room.chrome} label={`크롬 ${room.chrome ? '켜짐' : '꺼짐'}`} hint="AI가 앱 전용 크롬으로 웹 화면을 봐요. 새 사이트는 매번 물어봐요" onClick={() => attempt(() => window.api.setChrome(room.id, !room.chrome))} />
@@ -151,7 +157,7 @@ export function App() {
             </header>
             <Talk key={room.id} room={room} busy={now} avatars={state.avatars} onZoom={setZoom} />
             {requests.filter((r) => r.roomId === room.id).map((r) => <RequestCard key={r.id} request={r} avatars={state.avatars} />)}
-            <Composer key={`c${room.id}`} gauge={<Gauge room={room} />} hint={state.suggest ? hints[room.id] : ''} onHintClose={() => setHints((h) => ({ ...h, [room.id]: '' }))} running={now.running} picker={picker} onSend={(t, f, m, tools) => attempt(() => window.api.send(room.id, t, f, m, tools))} onError={setError} />
+            <Composer key={`c${room.id}`} mode={mode} setMode={setMode} gauge={<Gauge room={room} />} hint={state.suggest ? hints[room.id] : ''} onHintClose={() => setHints((h) => ({ ...h, [room.id]: '' }))} running={now.running} picker={picker} onSend={(t, f, m) => attempt(() => window.api.send(room.id, t, f, m))} onError={setError} />
           </>
         )}
         <Terminals projectId={project?.id ?? null} visible={terminal && !!room} onClose={() => setTerminal(false)} attempt={attempt} />
@@ -247,17 +253,13 @@ function Gauge({ room }: { room: Room }) {
   return <span className="gauge" role="img" aria-label={label} title={`${label} · 다 차면 다음 메시지 때 앞 대화를 요약해요`}><svg viewBox="0 0 20 20" width={20} height={20} aria-hidden><circle cx="10" cy="10" r="7.5" /><circle className="on" cx="10" cy="10" r="7.5" pathLength={100} strokeDasharray={`${used} 100`} /></svg></span>;
 }
 
-function Composer({ focusOn, gauge, hint: hinted, onHintClose, running, picker: aiPicker, project, onSend, onError }: { /** 바뀌면 입력창에 커서를 둔다 */ focusOn?: string | null; gauge?: React.ReactNode; /** 추천하는 다음 말 */ hint?: string; onHintClose?: () => void; running: boolean; picker: (meeting: boolean) => React.ReactNode; project?: React.ReactNode; onSend: (text: string, files: Upload[], mode: 'meeting' | 'chat', tools: boolean) => Promise<boolean>; onError: (e: string) => void }) {
+function Composer({ mode, setMode, focusOn, gauge, hint: hinted, onHintClose, running, picker: aiPicker, project, onSend, onError }: { mode: Mode; setMode: (m: Mode) => void; /** 바뀌면 입력창에 커서를 둔다 */ focusOn?: string | null; gauge?: React.ReactNode; /** 추천하는 다음 말 */ hint?: string; onHintClose?: () => void; running: boolean; picker: (meeting: boolean) => React.ReactNode; project?: React.ReactNode; onSend: (text: string, files: Upload[], mode: Mode) => Promise<boolean>; onError: (e: string) => void }) {
   const [text, setText] = useState('');
-  const [mode, setMode] = useState<'meeting' | 'chat'>('chat');
   const [files, setFiles] = useState<{ file: File; url: string | null }[]>([]);
   const [over, setOver] = useState(false);
-  const [tools, setTools] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { input.current?.focus(); }, [focusOn]);
-  // 내용에 맞춰 입력창 높이를 늘린다
-  useEffect(() => { const t = input.current; if (t) { t.style.height = 'auto'; t.style.height = `${Math.min(t.scrollHeight, 220)}px`; } }, [text]);
 
   const add = (list: Iterable<File>) => {
     const all = [...list];
@@ -280,7 +282,7 @@ function Composer({ focusOn, gauge, hint: hinted, onHintClose, running, picker: 
   const send = async () => {
     if (!text.trim() && !files.length) return;
     const uploads = await Promise.all(files.map(async ({ file }) => ({ name: file.name, data: await file.arrayBuffer() })));
-    if (!(await onSend(text, uploads, mode, tools))) return;
+    if (!(await onSend(text, uploads, mode))) return;
     for (const f of files) if (f.url) URL.revokeObjectURL(f.url);
     setText('');
     setFiles([]);
@@ -296,9 +298,6 @@ function Composer({ focusOn, gauge, hint: hinted, onHintClose, running, picker: 
         </div>
       )}
       <div className="pill">
-        <Btn icon={Plus} size={21} label="파일 첨부" onClick={() => picker.current?.click()} />
-        <input ref={picker} type="file" multiple hidden onChange={(e) => { add(e.target.files ?? []); e.target.value = ''; }} />
-        {aiPicker(mode === 'meeting')}
         <div className="write">
         <textarea ref={input} autoFocus value={text} rows={1} aria-label="메시지" aria-description={hint ? `추천: ${hint}. Tab을 누르면 채워요` : undefined} placeholder={hint ? '' : running ? '끼어들기' : mode === 'meeting' ? '안건을 적어 주세요' : '무엇이든 물어보세요'}
           onChange={(e) => setText(e.target.value)}
@@ -310,17 +309,22 @@ function Composer({ focusOn, gauge, hint: hinted, onHintClose, running, picker: 
           }} />
           {hint && <div className="ghost"><span title={hint}>{hint}</span><button type="button" tabIndex={-1} title="추천한 말 채우기 · Esc로 닫기" onClick={takeHint}>Tab</button></div>}
         </div>
-        {project}
-        {gauge}
-        {!running && <>
-          <Btn icon={SquareTerminal} aria-pressed={tools} label="명령·SSH 쓰기" hint="AI가 쓰려 할 때마다 물어봐요" onClick={() => setTools(!tools)} />
-          <div className="modes" role="group" aria-label="방식">
-            <Btn icon={MessageCircle} aria-pressed={mode === 'chat'} label="대화" hint="한 번씩만 답해요" onClick={() => setMode('chat')} />
-            <Btn icon={Users} aria-pressed={mode === 'meeting'} label="회의" hint="의견, 반박, 결론" onClick={() => setMode('meeting')} />
-          </div>
-        </>}
-        <Mic onText={insert} onError={onError} />
-        <Btn icon={ArrowUp} size={20} className="send" disabled={!text.trim() && !files.length} label={running ? '끼어들기' : mode === 'meeting' ? '회의 시작' : '보내기'} onClick={send} />
+        <div className="tools">
+          <Btn icon={Plus} size={21} label="파일 첨부" onClick={() => picker.current?.click()} />
+          <input ref={picker} type="file" multiple hidden onChange={(e) => { add(e.target.files ?? []); e.target.value = ''; }} />
+          {!running && (
+            <div className="modes" role="group" aria-label="방식">
+              <Btn icon={MessageCircle} aria-pressed={mode === 'chat'} label="대화" hint="한 번씩만 답해요" onClick={() => setMode('chat')} />
+              <Btn icon={Users} aria-pressed={mode === 'meeting'} label="회의" hint="의견, 반박, 결론" onClick={() => setMode('meeting')} />
+            </div>
+          )}
+          {project}
+          <span className="grow" />
+          {aiPicker(mode === 'meeting')}
+          {gauge}
+          <Mic onText={insert} onError={onError} />
+          <Btn icon={ArrowUp} size={20} className="send" disabled={!text.trim() && !files.length} label={running ? '끼어들기' : mode === 'meeting' ? '회의 시작' : '보내기'} onClick={send} />
+        </div>
       </div>
     </div>
   );
@@ -332,13 +336,13 @@ function RequestCard({ request: r, avatars }: { request: Request; avatars: Avata
   const question = r.kind === 'question';
   return (
     <div className="request" role="group" aria-label={question ? '질문' : '승인 요청'}>
-      <header><Avatar who={r.agent} src={avatars[r.agent]} size={28} /><strong>{AGENT_NAME[r.agent]}</strong><Mark size={18} icon={question ? CircleHelp : r.kind === 'ssh' ? Server : r.kind === 'site' ? Globe : SquareTerminal} label={question ? '질문' : r.kind === 'ssh' ? '서버에서 명령 실행' : r.kind === 'site' ? '크롬으로 이 사이트 열기' : 'PC에서 명령 실행'} /></header>
+      <header><Avatar who={r.agent} src={avatars[r.agent]} size={28} /><strong>{AGENT_NAME[r.agent]}</strong><Mark size={18} icon={question ? CircleHelp : r.kind === 'ssh' ? Server : r.kind === 'site' ? Globe : r.kind === 'edit' ? FilePenLine : SquareTerminal} label={question ? '질문' : r.kind === 'ssh' ? '서버에서 명령 실행' : r.kind === 'site' ? '크롬으로 이 사이트 열기' : r.kind === 'edit' ? '프로젝트 파일 고치기' : 'PC에서 명령 실행'} /></header>
       {question ? <p>{r.text}</p> : <><pre>{r.text}</pre><small>{r.where}</small></>}
       <div className="bar">
         <input value={text} aria-label={question ? '답' : '거부 이유'} placeholder={question ? '답' : '거부 이유'} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (question && e.key === 'Enter' && !e.nativeEvent.isComposing && text.trim()) void reply(true); }} />
         {question ? <Btn icon={ArrowUp} className="primary" label="답하기" disabled={!text.trim()} onClick={() => reply(true)} /> : <>
           <Btn icon={X} className="danger" label="거부" onClick={() => reply(false)} />
-          <Btn icon={CheckCheck} label={`${r.kind === 'site' ? '이 사이트' : '같은 명령'} 계속 허용`} hint="앱을 끌 때까지, 이 방에서 이 AI만" onClick={() => reply(true, true)} />
+          {r.kind !== 'edit' && <Btn icon={CheckCheck} label={`${r.kind === 'site' ? '이 사이트' : '같은 명령'} 계속 허용`} hint="앱을 끌 때까지, 이 방에서 이 AI만" onClick={() => reply(true, true)} />}
           <Btn icon={Check} className="primary" label="허용" onClick={() => reply(true)} />
         </>}
       </div>

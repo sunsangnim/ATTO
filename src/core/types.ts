@@ -55,7 +55,7 @@ export interface Request {
   id: string;
   roomId: string;
   agent: AgentId;
-  kind: 'command' | 'ssh' | 'question' | 'site';
+  kind: 'command' | 'ssh' | 'question' | 'site' | 'edit';
   text: string;
   where: string;
 }
@@ -104,10 +104,15 @@ export interface AppState {
   servers: SshServer[];
   /** 대화에서 답할 AI */
   chatWith: AgentId | 'all';
+  /** AI가 하려는 일을 어디까지 묻지 않고 허용할지 */
+  approval: Approval;
   theme: Theme;
   /** 답이 끝나면 다음에 할 말을 추천한다 */
   suggest: boolean;
 }
+/** ask 수정과 명령을 모두 묻는다 · edit 수정은 바로 · auto 안전한 명령은 AI가 대신 허용 · full 묻지 않는다 */
+export const APPROVALS = ['ask', 'edit', 'auto', 'full'] as const;
+export type Approval = (typeof APPROVALS)[number];
 export type Theme = 'system' | 'light' | 'dark';
 /** 고른 AI의 연결이 끊겼으면 연결된 첫 AI가 답한다 */
 export const chatTarget = (chatWith: AppState['chatWith'], agents: AgentId[]): AgentId[] =>
